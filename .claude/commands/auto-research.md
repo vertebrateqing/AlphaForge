@@ -15,8 +15,9 @@ Each time you are invoked, you must complete ONE full iteration:
 ## Step 1: Read current state
 
 Read these files before doing anything else:
-- `scripts/loop_history.jsonl` (all past runs — understand trends)
+- `scripts/loop_log.md` ← **start here**: human-readable summary of all runs, best config so far, what failed
 - `scripts/config.json` (current parameters)
+- `scripts/loop_history.jsonl` only if you need raw metric details beyond what loop_log.md shows
 
 From history, extract:
 - Best objective score so far and what config achieved it
@@ -39,6 +40,12 @@ If history is empty, this is run #1 — establish a baseline with default config
   - Runs 7-10: tune LightGBM hyperparams (`learning_rate`, `num_leaves`, `max_depth`)
   - Runs 11+: factor weight tuning (increase weight of high-IC factors, decrease low-IC)
   - Any run: if max_drawdown constraint violated → reduce `top_n` or increase `min_turnover_million`
+
+**Auto factor mining:**
+- Set `auto_factor_mining.enabled = true` to let the runner compute IC for all 40+ factors and auto-select top-N
+- Available factors (40+): momentum (1d/5d/10d/20d/60d/120d), reversal (1d/5d), volatility (5d/20d/60d/downside), RSI (6/14/26), MACD (signal/hist), Bollinger (pct/width), ATR, MA ratios (5/10/20/60d), MA crossovers, volume ratios (5d/10d), turnover, price-volume correlation, price structure (HL range, close-to-high/low, gap), and 6 auto-mined composite factors
+- After a mining run, read the printed IC table and manually configure the best factors in `config.json` for the next stable run (re-disable mining to speed up)
+- `auto_factor_mining.top_n`: how many top factors to select (default 12)
 
 **Factor weight heuristics:**
 - `momentum_20d`, `momentum_5d`: strong in trending markets → increase weight if recent market up

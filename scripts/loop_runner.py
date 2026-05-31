@@ -145,44 +145,220 @@ def fetch_all(universe: list[str], start: str, end: str) -> dict[str, pd.DataFra
 # Factor computation
 # ─────────────────────────────────────────────
 
+# ── 全量因子库 ──────────────────────────────────────────────────────────────
+# 参考：WorldQuant Alpha101、Qlib Alpha158、国内券商多因子报告
+# 分类：动量(MOM)、均值回归(REV)、波动率(VOL)、成交量(VOL2)、
+#       技术指标(TECH)、价格结构(STRUCT)、自动挖掘(AUTO)
+#
+# AUTO 因子是通过对现有因子做数学变换自动生成的合成因子，
+# 名称格式：auto_{op}_{base}，例如 auto_log_momentum_20d
+# ──────────────────────────────────────────────────────────────────────────
+
+# 所有内置因子 + 方向（+1=越高越好，-1=越低越好）
+ALL_FACTORS: dict[str, int] = {
+    # --- 动量类 ---
+    "momentum_1d":         1,   # 日收益（反转信号，短周期）
+    "momentum_5d":         1,
+    "momentum_10d":        1,
+    "momentum_20d":        1,
+    "momentum_60d":        1,   # 中期动量
+    "momentum_120d":       1,   # 长期动量（12个月效应）
+    # --- 均值回归 ---
+    "reversal_1d":        -1,   # 短期反转（日内冲高后回落）
+    "reversal_5d":        -1,
+    # --- 波动率类 ---
+    "volatility_5d":      -1,
+    "volatility_20d":     -1,
+    "volatility_60d":     -1,
+    "downside_vol_20d":   -1,   # 下行波动率
+    # --- 技术指标 ---
+    "rsi_6":               1,
+    "rsi_14":              1,
+    "rsi_26":              1,
+    "macd_signal":         1,
+    "macd_hist":           1,   # MACD柱（动量加速）
+    "bollinger_pct":       1,
+    "bollinger_width":    -1,   # 布林带宽度（波动率代理）
+    "atr_14":             -1,   # 平均真实波幅
+    # --- 均线相关 ---
+    "price_to_ma5":        1,
+    "price_to_ma10":       1,
+    "price_to_ma20":       1,
+    "price_to_ma60":       1,
+    "ma5_to_ma20":         1,   # 金叉信号
+    "ma20_to_ma60":        1,
+    # --- 成交量类 ---
+    "volume_ratio_5d":     1,
+    "volume_ratio_10d":    1,
+    "turnover_proxy":      1,
+    "volume_momentum":     1,   # 成交量动量（量价齐升）
+    "price_volume_corr":   1,   # 价量相关性
+    # --- 价格结构 ---
+    "high_low_range_5d":  -1,
+    "high_low_range_20d": -1,
+    "close_to_high_20d":   1,   # 价格在近期高点位置
+    "close_to_low_20d":   -1,   # 距近期低点
+    "gap_up":              1,   # 跳空缺口
+    # --- 自动挖掘因子（数学变换合成）---
+    "auto_log_momentum_20d":    1,   # log(1 + momentum_20d)
+    "auto_rank_rsi_14":         1,   # RSI分位数排名
+    "auto_mom_vol_ratio":       1,   # momentum_20d / volatility_20d（风险调整动量）
+    "auto_vol_trend":          -1,   # volatility_20d / volatility_60d（波动率趋势）
+    "auto_price_accel":         1,   # momentum_5d - momentum_20d（动量加速度）
+    "auto_volume_surprise":     1,   # (volume_ratio_5d - 1) * momentum_5d（放量涨）
+}
+
+
 def compute_factor(name: str, bars: pd.DataFrame) -> float | None:
+    """Compute a single factor value from OHLCV bars. Returns None if insufficient data."""
     if len(bars) < 30:
         return None
-    c = bars["close"].astype(float).values
-    v = bars["volume"].astype(float).values
-    h = bars["high"].astype(float).values
+    c  = bars["close"].astype(float).values
+    v  = bars["volume"].astype(float).values
+    h  = bars["high"].astype(float).values
     lo = bars["low"].astype(float).values
     try:
-        if name == "momentum_20d":
-            return float(c[-1] / c[-21] - 1) if len(c) >= 21 else None
+        # ── 动量 ──
+        if name == "momentum_1d":
+            return float(c[-1] / c[-2] - 1) if len(c) >= 2 else None
         if name == "momentum_5d":
             return float(c[-1] / c[-6] - 1) if len(c) >= 6 else None
-        if name == "volatility_20d":
-            return float(np.std(np.diff(c[-21:]) / c[-21:-1])) if len(c) >= 21 else None
-        if name == "rsi_14":
-            if len(c) < 15: return None
-            d = np.diff(c[-15:])
-            gain = np.mean(np.maximum(d, 0)); loss = np.mean(np.maximum(-d, 0))
-            rs = gain / loss if loss > 1e-10 else 100
+        if name == "momentum_10d":
+            return float(c[-1] / c[-11] - 1) if len(c) >= 11 else None
+        if name == "momentum_20d":
+            return float(c[-1] / c[-21] - 1) if len(c) >= 21 else None
+        if name == "momentum_60d":
+            return float(c[-1] / c[-61] - 1) if len(c) >= 61 else None
+        if name == "momentum_120d":
+            return float(c[-1] / c[-121] - 1) if len(c) >= 121 else None
+
+        # ── 反转 ──
+        if name == "reversal_1d":
+            return float(c[-2] / c[-3] - 1) if len(c) >= 3 else None
+        if name == "reversal_5d":
+            return float(c[-6] / c[-11] - 1) if len(c) >= 11 else None
+
+        # ── 波动率 ──
+        def _vol(n: int) -> float | None:
+            if len(c) <= n: return None
+            return float(np.std(np.diff(c[-(n+1):]) / c[-(n+1):-1]))
+        if name == "volatility_5d":  return _vol(5)
+        if name == "volatility_20d": return _vol(20)
+        if name == "volatility_60d": return _vol(60)
+        if name == "downside_vol_20d":
+            if len(c) < 21: return None
+            rets = np.diff(c[-21:]) / c[-21:-1]
+            down = rets[rets < 0]
+            return float(np.std(down)) if len(down) > 2 else 0.0
+
+        # ── RSI ──
+        def _rsi(n: int) -> float | None:
+            if len(c) < n + 1: return None
+            d = np.diff(c[-(n+1):])
+            g = np.mean(np.maximum(d, 0)); l = np.mean(np.maximum(-d, 0))
+            rs = g / l if l > 1e-10 else 100
             return float(100 - 100 / (1 + rs))
-        if name == "volume_ratio_5d":
-            return float(np.mean(v[-5:]) / np.mean(v[-20:])) if len(v) >= 20 else None
-        if name == "bollinger_pct":
+        if name == "rsi_6":  return _rsi(6)
+        if name == "rsi_14": return _rsi(14)
+        if name == "rsi_26": return _rsi(26)
+
+        # ── MACD ──
+        if name in ("macd_signal", "macd_hist"):
+            if len(c) < 35: return None
+            cs = pd.Series(c)
+            macd_line = cs.ewm(span=12, adjust=False).mean() - cs.ewm(span=26, adjust=False).mean()
+            signal    = macd_line.ewm(span=9, adjust=False).mean()
+            if name == "macd_signal": return float(signal.iloc[-1])
+            return float((macd_line - signal).iloc[-1])
+
+        # ── 布林带 ──
+        if name in ("bollinger_pct", "bollinger_width"):
             if len(c) < 20: return None
             ma = np.mean(c[-20:]); std = np.std(c[-20:])
             u = ma + 2*std; l = ma - 2*std
+            if name == "bollinger_width":
+                return float((u - l) / ma) if ma > 0 else None
             return float(np.clip((c[-1]-l)/(u-l) if (u-l)>1e-10 else 0.5, 0, 1))
-        if name == "price_to_ma20":
-            return float(c[-1] / np.mean(c[-20:])) if len(c) >= 20 else None
-        if name == "high_low_range_5d":
-            return float(np.mean((h[-5:]-lo[-5:])/np.maximum(lo[-5:],1e-10))) if len(h) >= 5 else None
-        if name == "macd_signal":
-            if len(c) < 35: return None
-            cs = pd.Series(c)
-            macd = cs.ewm(span=12,adjust=False).mean() - cs.ewm(span=26,adjust=False).mean()
-            return float(macd.ewm(span=9,adjust=False).mean().iloc[-1])
+
+        # ── ATR ──
+        if name == "atr_14":
+            if len(h) < 15: return None
+            trs = [max(h[i]-lo[i], abs(h[i]-c[i-1]), abs(lo[i]-c[i-1]))
+                   for i in range(-14, 0)]
+            return float(np.mean(trs))
+
+        # ── 均线 ──
+        def _ma(n: int) -> float | None:
+            return float(np.mean(c[-n:])) if len(c) >= n else None
+        if name == "price_to_ma5":  return (c[-1]/_ma(5)) if _ma(5) else None
+        if name == "price_to_ma10": return (c[-1]/_ma(10)) if _ma(10) else None
+        if name == "price_to_ma20": return (c[-1]/_ma(20)) if _ma(20) else None
+        if name == "price_to_ma60": return (c[-1]/_ma(60)) if _ma(60) else None
+        if name == "ma5_to_ma20":
+            m5, m20 = _ma(5), _ma(20)
+            return float(m5/m20) if m5 and m20 else None
+        if name == "ma20_to_ma60":
+            m20, m60 = _ma(20), _ma(60)
+            return float(m20/m60) if m20 and m60 else None
+
+        # ── 成交量 ──
+        def _vma(n: int) -> float | None:
+            return float(np.mean(v[-n:])) if len(v) >= n else None
+        if name == "volume_ratio_5d":
+            vm5, vm20 = _vma(5), _vma(20)
+            return float(vm5/vm20) if vm5 and vm20 else None
+        if name == "volume_ratio_10d":
+            vm10, vm20 = _vma(10), _vma(20)
+            return float(vm10/vm20) if vm10 and vm20 else None
         if name == "turnover_proxy":
             return float(v[-1] / np.mean(v[-20:])) if len(v) >= 20 else None
+        if name == "volume_momentum":
+            if len(v) < 11: return None
+            return float(np.mean(v[-5:]) / np.mean(v[-11:-5]) - 1)
+        if name == "price_volume_corr":
+            if len(c) < 20: return None
+            return float(np.corrcoef(c[-20:], v[-20:])[0, 1])
+
+        # ── 价格结构 ──
+        if name == "high_low_range_5d":
+            return float(np.mean((h[-5:]-lo[-5:])/np.maximum(lo[-5:],1e-10))) if len(h) >= 5 else None
+        if name == "high_low_range_20d":
+            return float(np.mean((h[-20:]-lo[-20:])/np.maximum(lo[-20:],1e-10))) if len(h) >= 20 else None
+        if name == "close_to_high_20d":
+            if len(h) < 20: return None
+            max_h = np.max(h[-20:])
+            return float(c[-1] / max_h) if max_h > 0 else None
+        if name == "close_to_low_20d":
+            if len(lo) < 20: return None
+            min_l = np.min(lo[-20:])
+            return float(c[-1] / min_l) if min_l > 0 else None
+        if name == "gap_up":
+            return float(c[-1] / h[-2] - 1) if len(c) >= 2 else None
+
+        # ── 自动挖掘合成因子 ──
+        if name == "auto_log_momentum_20d":
+            m = compute_factor("momentum_20d", bars)
+            return float(np.log1p(max(m, -0.99))) if m is not None else None
+        if name == "auto_rank_rsi_14":
+            r = compute_factor("rsi_14", bars)
+            return float(r / 100.0) if r is not None else None
+        if name == "auto_mom_vol_ratio":
+            m = compute_factor("momentum_20d", bars)
+            vol = compute_factor("volatility_20d", bars)
+            return float(m / vol) if m is not None and vol and vol > 1e-6 else None
+        if name == "auto_vol_trend":
+            v20 = compute_factor("volatility_20d", bars)
+            v60 = compute_factor("volatility_60d", bars)
+            return float(v20 / v60) if v20 is not None and v60 and v60 > 1e-6 else None
+        if name == "auto_price_accel":
+            m5  = compute_factor("momentum_5d", bars)
+            m20 = compute_factor("momentum_20d", bars)
+            return float(m5 - m20) if m5 is not None and m20 is not None else None
+        if name == "auto_volume_surprise":
+            vr = compute_factor("volume_ratio_5d", bars)
+            m5 = compute_factor("momentum_5d", bars)
+            return float((vr - 1) * m5) if vr is not None and m5 is not None else None
+
     except Exception:
         return None
     return None
@@ -191,6 +367,116 @@ def compute_factor(name: str, bars: pd.DataFrame) -> float | None:
 def zscore(arr: np.ndarray) -> np.ndarray:
     s = np.std(arr)
     return np.clip((arr - np.mean(arr)) / s, -3, 3) if s > 1e-10 else np.zeros_like(arr)
+
+
+# ─────────────────────────────────────────────
+# Auto factor mining: rank all factors by IC
+# ─────────────────────────────────────────────
+
+def mine_factors(
+    symbols: list[str],
+    bars: dict[str, pd.DataFrame],
+    forward_days: int = 5,
+    top_n: int = 12,
+    candidate_factors: list[str] | None = None,
+) -> list[tuple[str, float]]:
+    """Compute cross-sectional IC for all candidate factors.
+
+    For each factor, compute IC = spearman corr(factor_value, forward_return)
+    averaged across all dates in the sample. Return factors ranked by |IC|.
+
+    Returns list of (factor_name, mean_ic) sorted by |mean_ic| descending.
+    """
+    if candidate_factors is None:
+        candidate_factors = list(ALL_FACTORS.keys())
+
+    print(f"  Mining {len(candidate_factors)} candidate factors…", flush=True)
+
+    # Build date index from union bars (use last 252 trading days for IC estimation)
+    all_dates: list[str] = sorted({
+        d for df in bars.values() for d in df["date"].astype(str).tolist()
+    })
+    if len(all_dates) > 252:
+        all_dates = all_dates[-252:]
+
+    ic_scores: dict[str, list[float]] = {f: [] for f in candidate_factors}
+
+    for date_str in all_dates[:-forward_days:5]:   # sample every 5 days for speed
+        # Compute factor values cross-sectionally
+        fwd_returns: dict[str, float] = {}
+        factor_vals: dict[str, dict[str, float]] = {f: {} for f in candidate_factors}
+
+        for sym in symbols:
+            df = bars.get(sym)
+            if df is None: continue
+            idx = df[df["date"] == date_str].index
+            if len(idx) == 0: continue
+            i = idx[0]
+            if i + forward_days >= len(df): continue
+
+            fwd = float(df.iloc[i + forward_days]["close"] / df.iloc[i]["close"] - 1)
+            fwd_returns[sym] = fwd
+
+            window = df.iloc[max(0, i-59):i+1]
+            for fname in candidate_factors:
+                val = compute_factor(fname, window)
+                if val is not None and not np.isnan(val) and not np.isinf(val):
+                    factor_vals[fname][sym] = val
+
+        if len(fwd_returns) < 10:
+            continue
+
+        for fname in candidate_factors:
+            fv = factor_vals[fname]
+            common = [s for s in fv if s in fwd_returns]
+            if len(common) < 10:
+                continue
+            f_arr = np.array([fv[s] for s in common])
+            r_arr = np.array([fwd_returns[s] for s in common])
+            # Spearman rank correlation
+            from scipy.stats import spearmanr  # type: ignore[import]
+            try:
+                corr, _ = spearmanr(f_arr, r_arr)
+                if not np.isnan(corr):
+                    ic_scores[fname].append(float(corr))
+            except Exception:
+                pass
+
+    # Summarise
+    results: list[tuple[str, float]] = []
+    for fname, ics in ic_scores.items():
+        if len(ics) >= 5:
+            mean_ic = float(np.mean(ics))
+            # Flip sign for negative-direction factors so ranking is consistent
+            direction = ALL_FACTORS.get(fname, 1)
+            results.append((fname, mean_ic * direction))
+
+    results.sort(key=lambda x: abs(x[1]), reverse=True)
+
+    print(f"  Top-5 factors by |IC|:", flush=True)
+    for fname, ic in results[:5]:
+        print(f"    {fname:<30} IC={ic:+.4f}", flush=True)
+
+    return results[:top_n]
+
+
+def select_factors_by_ic(
+    symbols: list[str],
+    bars: dict[str, pd.DataFrame],
+    forward_days: int = 5,
+    top_n: int = 10,
+) -> dict[str, dict[str, float]]:
+    """Mine all factors, return top-N as config-ready factor dict with IC-based weights."""
+    ranked = mine_factors(symbols, bars, forward_days=forward_days, top_n=top_n)
+    result: dict[str, dict[str, float]] = {}
+    for fname, ic in ranked:
+        direction = ALL_FACTORS.get(fname, 1)
+        # Weight proportional to |IC|, normalised to max 3.0
+        abs_ic = abs(ic)
+        weight = round(min(abs_ic * 20, 3.0), 2)   # IC=0.05 → weight=1.0
+        weight = max(weight, 0.3)                    # floor at 0.3
+        result[fname] = {"weight": weight, "direction": direction}
+    return result
 
 
 # ─────────────────────────────────────────────
@@ -271,8 +557,8 @@ def train_model(X: pd.DataFrame, y: pd.Series, cfg: dict):
                   eval_set=[(Xv.values, yv.values)],
                   callbacks=[lgb.early_stopping(20, verbose=False), lgb.log_evaluation(-1)])
             return m
-        except ImportError:
-            pass
+        except (ImportError, OSError) as e:
+            print(f"  lightgbm unavailable ({e.__class__.__name__}), trying xgboost…")
     if mtype in ("xgboost", "lightgbm"):
         try:
             import xgboost as xgb  # type: ignore[import]
@@ -280,8 +566,11 @@ def train_model(X: pd.DataFrame, y: pd.Series, cfg: dict):
                                                   if k in ("n_estimators","learning_rate","max_depth","colsample_bytree","subsample")})
             m.fit(Xtr.values, ytr.values, eval_set=[(Xv.values, yv.values)], verbose=False)
             return m
-        except ImportError:
-            pass
+        except (ImportError, OSError, Exception) as e:
+            if "libxgboost" in str(e) or "libomp" in str(e) or "XGBoostError" in type(e).__name__:
+                print(f"  xgboost unavailable ({e.__class__.__name__}), using sklearn GBR…")
+            else:
+                raise
     from sklearn.ensemble import GradientBoostingRegressor  # type: ignore[import]
     m = GradientBoostingRegressor(n_estimators=min(hp.get("n_estimators",100),100),
                                    max_depth=hp.get("max_depth",4), learning_rate=hp.get("learning_rate",0.05))
@@ -535,6 +824,76 @@ def best_score_so_far(history: list[dict]) -> float:
 def append_history(record: dict) -> None:
     with open(HISTORY_FILE, "a") as f:
         f.write(json.dumps(record, ensure_ascii=False) + "\n")
+    _update_loop_log(record)
+
+
+LOG_FILE = SCRIPTS_DIR / "loop_log.md"
+
+
+def _update_loop_log(record: dict) -> None:
+    """Append a human-readable row to loop_log.md so Claude never loses context."""
+    history = load_history()
+    best = max((r.get("objective_score", -999) for r in history), default=-999)
+    best_run = next(
+        (r for r in reversed(history) if r.get("objective_score", -999) == best), {}
+    )
+
+    m = record["metrics"]
+    cs = record["config_snapshot"]
+    decision = "✅ COMMIT" if record["improved"] and record["constraints_passed"] else "❌ REVERT"
+
+    row = (
+        f"| {record['run_id']} "
+        f"| {m['annualized_return']:+.1%} "
+        f"| {m['max_drawdown']:.1%} "
+        f"| {m['sharpe_ratio']:.3f} "
+        f"| {record['objective_score']:.4f} "
+        f"| {cs['model_type']} α={cs['hybrid_alpha']} fwd={cs['forward_days']}d "
+        f"| {decision} "
+        f"| {record['constraints_reason']} |\n"
+    )
+
+    if not LOG_FILE.exists():
+        header = (
+            "# AlphaForge Auto-Research Loop Log\n\n"
+            "Each row = one iteration. Revert rows show what NOT to try again.\n\n"
+            "## What works best so far\n\n"
+            "*(updated automatically)*\n\n"
+            "## All runs\n\n"
+            "| run_id | ann_ret | max_dd | sharpe | score "
+            "| config | decision | note |\n"
+            "|--------|---------|--------|--------|-------"
+            "|--------|----------|------|\n"
+        )
+        with open(LOG_FILE, "w") as f:
+            f.write(header)
+
+    # Update "best so far" section
+    content = LOG_FILE.read_text()
+    best_block = (
+        "## What works best so far\n\n"
+        f"- **Score**: {best:.4f}\n"
+        f"- **Run**: {best_run.get('run_id', 'N/A')}\n"
+        f"- **ann_ret**: {best_run.get('metrics', {}).get('annualized_return', 0):+.1%}\n"
+        f"- **max_dd**: {best_run.get('metrics', {}).get('max_drawdown', 0):.1%}\n"
+        f"- **sharpe**: {best_run.get('metrics', {}).get('sharpe_ratio', 0):.3f}\n"
+        f"- **config**: model={best_run.get('config_snapshot', {}).get('model_type','?')} "
+        f"α={best_run.get('config_snapshot', {}).get('hybrid_alpha','?')} "
+        f"fwd={best_run.get('config_snapshot', {}).get('forward_days','?')}d "
+        f"top_n={best_run.get('config_snapshot', {}).get('top_n','?')}\n"
+        f"- **factors**: {json.dumps(best_run.get('config_snapshot', {}).get('factors', {}), ensure_ascii=False)}\n\n"
+    )
+    # Replace section
+    import re
+    new_content = re.sub(
+        r"## What works best so far\n\n.*?(?=## All runs)",
+        best_block,
+        content,
+        flags=re.DOTALL,
+    )
+    # Append new row before end
+    new_content += row
+    LOG_FILE.write_text(new_content)
 
 
 # ─────────────────────────────────────────────
@@ -569,11 +928,26 @@ def main() -> int:
     filtered = hard_filter(list(bars.keys()), bars, cfg)
     print(f"  {len(bars)} → {len(filtered)} passed")
 
-    # ── 3. Train ──
-    print("\n► Step 3: Train ML model")
+    # ── 2.5 Auto factor mining (if enabled in config) ──
     train_end    = _months_ago(cfg["data"]["train_months_lag"])
     forward_days = cfg["data"]["forward_days"]
+    auto_mine    = cfg.get("auto_factor_mining", {}).get("enabled", False)
+    top_factors  = cfg.get("auto_factor_mining", {}).get("top_n", 12)
+
+    if auto_mine:
+        print(f"\n► Step 2.5: Auto factor mining (top {top_factors} by IC)")
+        mined = select_factors_by_ic(filtered[:50], bars, forward_days=forward_days, top_n=top_factors)
+        if mined:
+            # Override config factors with mined factors
+            cfg["factors"] = mined
+            print(f"  Selected {len(mined)} factors: {list(mined.keys())}")
+        else:
+            print("  Mining failed, using config factors")
+
     factor_names = list(cfg["factors"].keys())
+
+    # ── 3. Train ──
+    print("\n► Step 3: Train ML model")
     print(f"  Training data: {data_start} ~ {train_end}  fwd={forward_days}d")
 
     X, y = build_dataset(filtered, bars, factor_names, train_end, forward_days)

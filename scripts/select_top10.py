@@ -339,7 +339,7 @@ def train_lgbm(X: pd.DataFrame, y: pd.Series) -> tuple:
             callbacks=[lgb.early_stopping(20, verbose=False), lgb.log_evaluation(-1)],
         )
         return model, list(X.columns)
-    except ImportError:
+    except (ImportError, OSError):
         from sklearn.ensemble import GradientBoostingRegressor
         model = GradientBoostingRegressor(n_estimators=100, max_depth=4)
         model.fit(X, y)

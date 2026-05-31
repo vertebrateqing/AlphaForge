@@ -56,6 +56,12 @@
     "rebalance_freq":  "monthly"
   },
 
+  "auto_factor_mining": {
+    "enabled": false,
+    "top_n": 12,
+    "_comment": "When enabled, overrides 'factors' with top IC-ranked factors from ALL_FACTORS. Claude can set enabled=true for a factor discovery run."
+  },
+
   "objective": {
     "primary":            "sharpe_ratio",
     "constraints": {

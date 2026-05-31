@@ -143,9 +143,22 @@ python3 scripts/loop_runner.py
 - `weight` (float, 0.0-5.0): relative importance in factor score
 - `direction` (+1/-1): whether higher value is better
 
-Available factor names: `momentum_20d`, `momentum_5d`, `rsi_14`, `volatility_20d`,
-`volume_ratio_5d`, `bollinger_pct`, `price_to_ma20`, `high_low_range_5d`,
-`macd_signal`, `turnover_proxy`
+Available factor names (40+, all computable from OHLCV):
+- **Momentum**: `momentum_1d/5d/10d/20d/60d/120d`
+- **Reversal**: `reversal_1d`, `reversal_5d`
+- **Volatility**: `volatility_5d/20d/60d`, `downside_vol_20d`
+- **RSI**: `rsi_6`, `rsi_14`, `rsi_26`
+- **MACD**: `macd_signal`, `macd_hist`
+- **Bollinger**: `bollinger_pct`, `bollinger_width`
+- **ATR**: `atr_14`
+- **MA ratios**: `price_to_ma5/10/20/60`, `ma5_to_ma20`, `ma20_to_ma60`
+- **Volume**: `volume_ratio_5d/10d`, `turnover_proxy`, `volume_momentum`, `price_volume_corr`
+- **Structure**: `high_low_range_5d/20d`, `close_to_high_20d`, `close_to_low_20d`, `gap_up`
+- **Auto-mined composites**: `auto_log_momentum_20d`, `auto_rank_rsi_14`, `auto_mom_vol_ratio`, `auto_vol_trend`, `auto_price_accel`, `auto_volume_surprise`
+
+**`auto_factor_mining`** (optional block in config.json):
+- `enabled` (bool): when true, Step 2.5 computes IC for all factors and overwrites `factors` with top-N
+- `top_n` (int, 8-20): how many factors to auto-select
 
 **`model`**
 - `type` ("lightgbm" | "xgboost"): model architecture
