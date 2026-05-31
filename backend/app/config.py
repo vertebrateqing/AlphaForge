@@ -40,5 +40,10 @@ class Settings(BaseSettings):
     tushare_token: str = ""
     akshare_proxy: str = ""
 
+    # Research / ML
+    models_dir: str = "/data/models"
+    qlib_provider_uri: str = "/data/qlib"
+    auto_research_max_workers: int = 4
+
 
 settings = Settings()

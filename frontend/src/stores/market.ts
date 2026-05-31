@@ -13,7 +13,7 @@ export const useMarketStore = defineStore('market', () => {
     loading.value = true
     error.value = null
     try {
-      bars.value = await fetchBars({ symbol, start, end })
+      bars.value = await fetchBars(symbol, start, end)
     } catch (err) {
       error.value = err instanceof Error ? err.message : 'Failed to load bars'
     } finally {

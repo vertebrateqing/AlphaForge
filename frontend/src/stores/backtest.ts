@@ -1,32 +1,29 @@
 import { defineStore } from 'pinia'
 import { ref } from 'vue'
-import type { BacktestRun, BacktestResult } from '@/types'
-import { runBacktest, fetchBacktestRuns, fetchBacktestResult } from '@/api/backtest'
+import type { BacktestRunCreate, BacktestRunOut, BacktestResultOut } from '@/types'
+import {
+  runBacktest,
+  listBacktestRuns,
+  getBacktestRun,
+  getBacktestResult,
+} from '@/api/backtest'
 
 export const useBacktestStore = defineStore('backtest', () => {
-  const runs = ref<BacktestRun[]>([])
-  const currentResult = ref<BacktestResult | null>(null)
+  const runs = ref<BacktestRunOut[]>([])
+  const currentRun = ref<BacktestRunOut | null>(null)
+  const currentResult = ref<BacktestResultOut | null>(null)
   const loading = ref(false)
   const error = ref<string | null>(null)
 
-  async function submitBacktest(
-    params: Record<string, unknown>,
-    startDate: string,
-    endDate: string,
-    portfolioId?: string,
-    strategyId?: string
-  ) {
+  let pollTimer: ReturnType<typeof setInterval> | null = null
+
+  async function submitBacktest(data: BacktestRunCreate): Promise<string> {
     loading.value = true
     error.value = null
     try {
-      const { task_id } = await runBacktest({
-        portfolio_id: portfolioId,
-        strategy_id: strategyId,
-        params,
-        start_date: startDate,
-        end_date: endDate,
-      })
-      return task_id
+      const run = await runBacktest(data)
+      currentRun.value = run
+      return run.run_id
     } catch (err) {
       error.value = err instanceof Error ? err.message : 'Failed to submit backtest'
       throw err
@@ -35,11 +32,33 @@ export const useBacktestStore = defineStore('backtest', () => {
     }
   }
 
+  function pollRunStatus(runId: string, onDone?: (run: BacktestRunOut) => void) {
+    if (pollTimer) clearInterval(pollTimer)
+    pollTimer = setInterval(async () => {
+      try {
+        const run = await getBacktestRun(runId)
+        currentRun.value = run
+        // update in runs list if present
+        const idx = runs.value.findIndex((r) => r.run_id === runId)
+        if (idx !== -1) runs.value[idx] = run
+        if (run.status === 'completed' || run.status === 'failed') {
+          clearInterval(pollTimer!)
+          pollTimer = null
+          onDone?.(run)
+        }
+      } catch (err) {
+        clearInterval(pollTimer!)
+        pollTimer = null
+        error.value = err instanceof Error ? err.message : 'Failed to poll run status'
+      }
+    }, 3000)
+  }
+
   async function loadRuns() {
     loading.value = true
     error.value = null
     try {
-      runs.value = await fetchBacktestRuns()
+      runs.value = await listBacktestRuns()
     } catch (err) {
       error.value = err instanceof Error ? err.message : 'Failed to load backtest runs'
     } finally {
@@ -47,11 +66,11 @@ export const useBacktestStore = defineStore('backtest', () => {
     }
   }
 
-  async function loadResult(taskId: string) {
+  async function loadResult(runId: string) {
     loading.value = true
     error.value = null
     try {
-      currentResult.value = await fetchBacktestResult(taskId)
+      currentResult.value = await getBacktestResult(runId)
     } catch (err) {
       error.value = err instanceof Error ? err.message : 'Failed to load backtest result'
     } finally {
@@ -59,13 +78,23 @@ export const useBacktestStore = defineStore('backtest', () => {
     }
   }
 
+  function stopPolling() {
+    if (pollTimer) {
+      clearInterval(pollTimer)
+      pollTimer = null
+    }
+  }
+
   return {
     runs,
+    currentRun,
     currentResult,
     loading,
     error,
     submitBacktest,
+    pollRunStatus,
     loadRuns,
     loadResult,
+    stopPolling,
   }
 })

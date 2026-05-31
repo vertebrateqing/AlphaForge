@@ -8,7 +8,11 @@ celery_app: Celery = Celery(
     "alphaforge",
     broker=settings.celery_broker_url,
     backend=settings.celery_result_backend,
-    include=["app.services.backtest_service", "app.services.data_service"],
+    include=[
+        "app.tasks.data_tasks",
+        "app.tasks.backtest_tasks",
+        "app.tasks.research_tasks",
+    ],
 )
 
 celery_app.conf.update(

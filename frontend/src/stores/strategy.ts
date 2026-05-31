@@ -1,10 +1,17 @@
 import { defineStore } from 'pinia'
 import { ref } from 'vue'
-import type { Strategy } from '@/types'
-import { fetchStrategies, createStrategy, updateStrategy, deleteStrategy } from '@/api/strategy'
+import type { StrategyInfo, StrategyConfig, StrategyConfigCreate, GridSearchRequest } from '@/types'
+import {
+  listStrategies,
+  listStrategyConfigs,
+  createStrategyConfig,
+  deleteStrategyConfig,
+  runGridSearch,
+} from '@/api/strategy'
 
 export const useStrategyStore = defineStore('strategy', () => {
-  const strategies = ref<Strategy[]>([])
+  const strategies = ref<StrategyInfo[]>([])
+  const configs = ref<StrategyConfig[]>([])
   const loading = ref(false)
   const error = ref<string | null>(null)
 
@@ -12,7 +19,7 @@ export const useStrategyStore = defineStore('strategy', () => {
     loading.value = true
     error.value = null
     try {
-      strategies.value = await fetchStrategies()
+      strategies.value = await listStrategies()
     } catch (err) {
       error.value = err instanceof Error ? err.message : 'Failed to load strategies'
     } finally {
@@ -20,51 +27,57 @@ export const useStrategyStore = defineStore('strategy', () => {
     }
   }
 
-  async function addStrategy(
-    name: string,
-    type: 'rule' | 'ai',
-    paramsSchema: Record<string, unknown>,
-    codePath?: string,
-    description?: string
-  ) {
+  async function loadConfigs() {
     loading.value = true
     error.value = null
     try {
-      const strategy = await createStrategy({ name, type, params_schema: paramsSchema, code_path: codePath, description })
-      strategies.value.push(strategy)
-      return strategy
+      configs.value = await listStrategyConfigs()
     } catch (err) {
-      error.value = err instanceof Error ? err.message : 'Failed to create strategy'
+      error.value = err instanceof Error ? err.message : 'Failed to load strategy configs'
+    } finally {
+      loading.value = false
+    }
+  }
+
+  async function createConfig(data: StrategyConfigCreate): Promise<StrategyConfig> {
+    loading.value = true
+    error.value = null
+    try {
+      const config = await createStrategyConfig(data)
+      configs.value.push(config)
+      return config
+    } catch (err) {
+      error.value = err instanceof Error ? err.message : 'Failed to create strategy config'
       throw err
     } finally {
       loading.value = false
     }
   }
 
-  async function editStrategy(id: string, updates: Partial<{ name: string; params_schema: Record<string, unknown>; description: string }>) {
+  async function deleteConfig(configId: string) {
     loading.value = true
     error.value = null
     try {
-      const updated = await updateStrategy(id, updates)
-      const idx = strategies.value.findIndex((s) => s.id === id)
-      if (idx !== -1) strategies.value[idx] = updated
-      return updated
+      await deleteStrategyConfig(configId)
+      configs.value = configs.value.filter((c) => c.config_id !== configId)
     } catch (err) {
-      error.value = err instanceof Error ? err.message : 'Failed to update strategy'
+      error.value = err instanceof Error ? err.message : 'Failed to delete strategy config'
       throw err
     } finally {
       loading.value = false
     }
   }
 
-  async function removeStrategy(id: string) {
+  async function startGridSearch(
+    strategyName: string,
+    data: GridSearchRequest
+  ): Promise<{ task_id: string }> {
     loading.value = true
     error.value = null
     try {
-      await deleteStrategy(id)
-      strategies.value = strategies.value.filter((s) => s.id !== id)
+      return await runGridSearch(strategyName, data)
     } catch (err) {
-      error.value = err instanceof Error ? err.message : 'Failed to delete strategy'
+      error.value = err instanceof Error ? err.message : 'Failed to start grid search'
       throw err
     } finally {
       loading.value = false
@@ -73,11 +86,13 @@ export const useStrategyStore = defineStore('strategy', () => {
 
   return {
     strategies,
+    configs,
     loading,
     error,
     loadStrategies,
-    addStrategy,
-    editStrategy,
-    removeStrategy,
+    loadConfigs,
+    createConfig,
+    deleteConfig,
+    startGridSearch,
   }
 })

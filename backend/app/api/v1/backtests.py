@@ -1,37 +1,41 @@
 """Backtest run/results endpoints."""
 
-from typing import Any
+from __future__ import annotations
 
-from fastapi import APIRouter
+from fastapi import APIRouter, HTTPException
 
-from app.schemas.backtest import BacktestResult, BacktestRunCreate, BacktestRunOut
+from app.schemas.backtest import BacktestResultOut, BacktestRunCreate, BacktestRunOut
+from app.services.backtest_service import BacktestService
 
 router = APIRouter()
+_svc = BacktestService()
 
 
-@router.post("/run", response_model=BacktestRunOut)
-def run_backtest(run_in: BacktestRunCreate) -> BacktestRunOut:
-    """Submit a backtest task."""
-    # TODO: enqueue via Celery
-    return BacktestRunOut(
-        id=1,
-        status="pending",
-        portfolio_id=run_in.portfolio_id,
-        strategy_id=run_in.strategy_id,
-        params=run_in.params,
-        start_date=run_in.start_date,
-        end_date=run_in.end_date,
-        created_at=None,  # type: ignore[arg-type]
-    )
+@router.post("/run", response_model=BacktestRunOut, status_code=202)
+async def run_backtest(run_in: BacktestRunCreate) -> BacktestRunOut:
+    """Submit a backtest task. Returns immediately with run_id to poll."""
+    return await _svc.submit(run_in)
 
 
-@router.get("/results/{run_id}", response_model=BacktestResult)
-def get_backtest_result(run_id: int) -> BacktestResult:
-    """Get backtest result by run ID."""
-    return BacktestResult(
-        run_id=run_id,
-        daily_returns=[],
-        positions_history=[],
-        trades_history=[],
-        metrics={},
-    )
+@router.get("/runs", response_model=list[BacktestRunOut])
+async def list_runs(limit: int = 50, offset: int = 0) -> list[BacktestRunOut]:
+    """List all backtest runs sorted by creation time descending."""
+    return await _svc.list_runs(limit=limit, offset=offset)
+
+
+@router.get("/runs/{run_id}", response_model=BacktestRunOut)
+async def get_run(run_id: str) -> BacktestRunOut:
+    """Get backtest run status by ID."""
+    run = await _svc.get_run(run_id)
+    if run is None:
+        raise HTTPException(status_code=404, detail=f"Backtest run {run_id!r} not found")
+    return run
+
+
+@router.get("/results/{run_id}", response_model=BacktestResultOut)
+async def get_backtest_result(run_id: str) -> BacktestResultOut:
+    """Get full backtest result by run ID."""
+    result = await _svc.get_result(run_id)
+    if result is None:
+        raise HTTPException(status_code=404, detail=f"Backtest result {run_id!r} not found")
+    return result

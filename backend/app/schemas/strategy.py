@@ -38,3 +38,42 @@ class StrategyOut(StrategyBase):
     updated_at: datetime | None = None
 
     model_config = {"from_attributes": True}
+
+
+# ---------------------------------------------------------------------------
+# Strategy Config (persisted user-saved strategy configurations)
+# ---------------------------------------------------------------------------
+
+
+class StrategyConfigCreate(BaseModel):
+    """Request to save a strategy configuration."""
+
+    strategy_name: str
+    config_name: str
+    params: dict[str, Any] = {}
+    description: str | None = None
+    tags: list[str] = []
+
+
+class StrategyConfigOut(BaseModel):
+    """Saved strategy configuration response."""
+
+    config_id: str
+    strategy_name: str
+    config_name: str
+    params: dict[str, Any]
+    description: str | None = None
+    tags: list[str] = []
+    created_at: datetime
+    updated_at: datetime | None = None
+
+
+class StrategyRegistryOut(BaseModel):
+    """Strategy metadata from the registry."""
+
+    strategy_id: str
+    name: str
+    description: str = ""
+    source: str = "built_in"
+    params_schema: list[dict[str, Any]] = []
+    tags: list[str] = []
