@@ -1,0 +1,67 @@
+{
+  "_comment": "AlphaForge Auto-Research Loop Config. All tunable parameters live here.",
+  "_version": 1,
+
+  "data": {
+    "universe": "csi300",
+    "start_date": "2022-01-01",
+    "train_months_lag": 2,
+    "forward_days": 5
+  },
+
+  "factors": {
+    "momentum_20d":       { "weight": 2.0, "direction":  1 },
+    "momentum_5d":        { "weight": 1.0, "direction":  1 },
+    "rsi_14":             { "weight": 1.5, "direction":  1 },
+    "volatility_20d":     { "weight": 1.5, "direction": -1 },
+    "volume_ratio_5d":    { "weight": 1.5, "direction":  1 },
+    "bollinger_pct":      { "weight": 1.0, "direction":  1 },
+    "price_to_ma20":      { "weight": 1.0, "direction":  1 },
+    "high_low_range_5d":  { "weight": 0.5, "direction": -1 }
+  },
+
+  "model": {
+    "type": "lightgbm",
+    "hybrid_alpha": 0.5,
+    "hyperparams": {
+      "n_estimators":      200,
+      "learning_rate":     0.05,
+      "max_depth":         6,
+      "num_leaves":        31,
+      "colsample_bytree":  0.8,
+      "subsample":         0.8,
+      "min_child_samples": 20
+    }
+  },
+
+  "selection": {
+    "top_n": 10,
+    "weight_scheme": "equal",
+    "filter": {
+      "min_price":             5.0,
+      "max_price":             500.0,
+      "min_turnover_million":  3000.0,
+      "max_recent_return_5d":  0.25,
+      "exclude_st":            true,
+      "exclude_suspended":     true
+    }
+  },
+
+  "backtest": {
+    "start_date":      "2024-01-01",
+    "end_date":        "2026-03-31",
+    "initial_capital": 1000000,
+    "commission_rate": 0.0003,
+    "slippage":        0.001,
+    "rebalance_freq":  "monthly"
+  },
+
+  "objective": {
+    "primary":            "sharpe_ratio",
+    "constraints": {
+      "max_drawdown_floor": -0.25,
+      "min_annualized_return": 0.05
+    },
+    "score_formula": "sharpe_ratio + 0.5 * annualized_return - 2.0 * abs(max_drawdown)"
+  }
+}

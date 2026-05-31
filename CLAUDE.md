@@ -113,3 +113,62 @@ All production code is written to make a failing test pass.
 - Always write tests before or alongside implementation.
 - Prefer explicit over implicit; prefer composition over inheritance.
 - When in doubt, consult the spec. If the spec is silent, update it.
+
+## Auto-Research Loop
+
+The project includes a self-optimizing research loop in `scripts/`:
+
+- `scripts/config.json` — **single source of truth** for all tunable parameters
+- `scripts/loop_runner.py` — one complete iteration: data → train → backtest → metrics
+- `scripts/loop_history.jsonl` — append-only record of every run
+
+### Running the loop
+
+```bash
+# Single run
+cd /Users/liqing/Study/LLM/AlphaForge
+python3 scripts/loop_runner.py
+# Exit 0 = improved (Claude commits), Exit 1 = not improved (Claude reverts config.json)
+
+# Supervised loop (Claude drives)
+/auto-research
+```
+
+### All tunable parameters (in config.json)
+
+**`data`**
+- `forward_days` (int, 1-20): prediction horizon in trading days
+
+**`factors`** — each factor has:
+- `weight` (float, 0.0-5.0): relative importance in factor score
+- `direction` (+1/-1): whether higher value is better
+
+Available factor names: `momentum_20d`, `momentum_5d`, `rsi_14`, `volatility_20d`,
+`volume_ratio_5d`, `bollinger_pct`, `price_to_ma20`, `high_low_range_5d`,
+`macd_signal`, `turnover_proxy`
+
+**`model`**
+- `type` ("lightgbm" | "xgboost"): model architecture
+- `hybrid_alpha` (float, 0.0-1.0): weight of ML score vs factor score (0=pure factor, 1=pure ML)
+- `hyperparams.n_estimators` (int, 50-500)
+- `hyperparams.learning_rate` (float, 0.01-0.3)
+- `hyperparams.max_depth` (int, 3-10)
+- `hyperparams.num_leaves` (int, 15-127)
+- `hyperparams.colsample_bytree` (float, 0.5-1.0)
+- `hyperparams.subsample` (float, 0.5-1.0)
+- `hyperparams.min_child_samples` (int, 5-50)
+
+**`selection`**
+- `top_n` (int, 5-20): number of stocks to select
+- `weight_scheme` ("equal" | "score_proportional")
+- `filter.min_price`, `filter.min_turnover_million`, `filter.max_recent_return_5d`
+
+**`backtest`**
+- `start_date`, `end_date`: backtest window
+- `commission_rate` (float): transaction cost
+- `slippage` (float): price impact
+
+**`objective`**
+- `score_formula`: Python expression using `sharpe_ratio`, `annualized_return`, `max_drawdown`
+- `constraints.max_drawdown_floor`: minimum acceptable drawdown (e.g. -0.25)
+- `constraints.min_annualized_return`: minimum acceptable annual return
