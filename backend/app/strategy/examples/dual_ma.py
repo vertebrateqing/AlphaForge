@@ -19,7 +19,8 @@ from typing import Any, Optional
 import numpy as np
 import pandas as pd
 
-from backend.app.strategy.base import BaseStrategy, Signal
+from app.strategy.base import BaseStrategy, Signal
+from app.strategy.config_schema import StrategyParamSchema
 
 
 @dataclass
@@ -39,6 +40,35 @@ class DualMovingAverageStrategy(BaseStrategy):
     fast_period: int = 5
     slow_period: int = 20
     position_pct: float = 0.3
+
+    @classmethod
+    def get_param_schema(cls) -> list[StrategyParamSchema]:
+        return [
+            StrategyParamSchema(
+                name="fast_period",
+                param_type="int",
+                default=5,
+                min=1,
+                max=500,
+                description="Lookback window for the fast moving average.",
+            ),
+            StrategyParamSchema(
+                name="slow_period",
+                param_type="int",
+                default=20,
+                min=1,
+                max=500,
+                description="Lookback window for the slow moving average.",
+            ),
+            StrategyParamSchema(
+                name="position_pct",
+                param_type="float",
+                default=0.3,
+                min=0.0,
+                max=1.0,
+                description="Maximum portfolio weight for a single position.",
+            ),
+        ]
 
     def __post_init__(self) -> None:
         if self.fast_period >= self.slow_period:

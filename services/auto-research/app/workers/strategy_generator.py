@@ -1,0 +1,373 @@
+"""Strategy code generation task.
+
+This module generates a :class:`BaseStrategy`-compatible Python module
+from a trained model artifact and selected factor definitions.  The
+generated strategy can be loaded by the core trading system's
+:class:`StrategyRegistry` without modification.
+
+Pipeline Overview:
+    1. Load model artifact and factor definitions
+    2. Generate Python strategy class inheriting BaseStrategy
+    3. Write generated code to artifact store
+    4. Notify core service that new strategy is available
+
+References:
+    - BaseStrategy interface: ``app/shared/base.py``
+    - RD-Agent code generation (Microsoft, NeurIPS 2025)
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import textwrap
+import time
+import uuid
+from typing import Any
+
+from app.config import settings
+from app.core.artifact_store import ArtifactStore
+from app.models.schemas import GeneratedStrategy, StrategyGenerationConfig
+from app.workers.celery_app import celery_app
+
+logger = logging.getLogger(__name__)
+
+# In-memory job store for demo purposes
+_job_store: dict[str, GeneratedStrategy] = {}
+
+
+@celery_app.task(bind=True, max_retries=2)
+def generate_strategy_task(self, config_dict: dict[str, Any]) -> dict[str, Any]:
+    """Celery task wrapper for strategy code generation.
+
+    Args:
+        config_dict: Serialized :class:`StrategyGenerationConfig` dictionary.
+
+    Returns:
+        Serialized :class:`GeneratedStrategy` dictionary.
+    """
+    config = StrategyGenerationConfig(**config_dict)
+    job_id = str(uuid.uuid4())
+    logger.info("[StrategyGenerator] Starting job %s", job_id)
+
+    try:
+        result = run_generation_pipeline(job_id=job_id, config=config)
+        _job_store[job_id] = result
+        _notify_core_service(
+            "strategy_generated",
+            {"job_id": job_id, "strategy_name": result.strategy_name},
+        )
+        return result.model_dump()
+    except Exception as exc:
+        logger.exception("[StrategyGenerator] Job %s failed: %s", job_id, exc)
+        result = GeneratedStrategy(
+            job_id=job_id,
+            status="failed",
+            error_message=str(exc),
+        )
+        _job_store[job_id] = result
+        raise self.retry(exc=exc, countdown=60)
+
+
+# ------------------------------------------------------------------
+# Pipeline Steps
+# ------------------------------------------------------------------
+
+def run_generation_pipeline(
+    job_id: str, config: StrategyGenerationConfig
+) -> GeneratedStrategy:
+    """Execute the strategy generation pipeline.
+
+    Args:
+        job_id: Unique job identifier.
+        config: Strategy generation configuration.
+
+    Returns:
+        :class:`GeneratedStrategy` with generated code and artifact path.
+    """
+    # Step 1: Load model artifact and factor definitions
+    model_meta, factor_defs = step_1_load_artifacts(config)
+
+    # Step 2: Generate Python strategy class
+    code = step_2_generate_code(config, model_meta, factor_defs)
+
+    # Step 3: Write generated code to artifact store
+    artifact_path = step_3_store_code(job_id, config, code)
+
+    # Step 4: Notify core service
+    step_4_notify_core(job_id, config, artifact_path)
+
+    return GeneratedStrategy(
+        job_id=job_id,
+        status="completed",
+        strategy_code=code,
+        strategy_name=config.strategy_name,
+        artifact_path=artifact_path,
+    )
+
+
+def step_1_load_artifacts(
+    config: StrategyGenerationConfig,
+) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    """Load model artifact metadata and factor definitions from the store.
+
+    Stub: returns placeholder metadata.  In production this downloads
+    the model pickle and factor JSON from MinIO/S3.
+    """
+    logger.info(
+        "[Step 1] Loading artifacts: model=%s, factors=%s",
+        config.model_artifact_id,
+        config.factor_ids,
+    )
+    model_meta = {
+        "model_type": "lightgbm",
+        "artifact_id": config.model_artifact_id,
+        "feature_count": 158,
+    }
+    factor_defs = [
+        {"name": fid, "category": "auto_mined", "formula_stub": f"compute_{fid}(bars)"}
+        for fid in config.factor_ids
+    ]
+    time.sleep(0.1)
+    return model_meta, factor_defs
+
+
+def step_2_generate_code(
+    config: StrategyGenerationConfig,
+    model_meta: dict[str, Any],
+    factor_defs: list[dict[str, Any]],
+) -> str:
+    """Generate a BaseStrategy-compatible Python module.
+
+    The generated strategy loads the pre-trained model at runtime,
+    computes on-the-fly features (or uses pre-computed predictions),
+    and emits :class:`Signal` objects.
+    """
+    logger.info("[Step 2] Generating strategy code: %s", config.strategy_name)
+
+    factor_names = [f"\"{f['name']}\"" for f in factor_defs]
+    factor_names_str = ",\n        ".join(factor_names) if factor_names else ""
+
+    code = f'''\
+"""Auto-generated strategy: {config.strategy_name}.
+
+Generated by AlphaForge Auto-Research service.
+Model artifact: {config.model_artifact_id}
+Factors: {config.factor_ids}
+"""
+
+from __future__ import annotations
+
+import logging
+import pickle
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Optional
+
+import numpy as np
+import pandas as pd
+
+from app.shared.base import BaseStrategy, Signal
+
+logger = logging.getLogger(__name__)
+
+
+@dataclass
+class {config.strategy_name}(BaseStrategy):
+    """Auto-generated ML alpha strategy.
+
+    Parameters:
+        model_path: Path to the trained model pickle file.
+        top_k: Number of top-ranked stocks to hold.
+        rebalance_freq: Minimum bars between rebalances.
+        min_prediction_threshold: Minimum score to trigger a buy.
+    """
+
+    model_path: str = ""
+    top_k: int = 50
+    rebalance_freq: int = 5
+    min_prediction_threshold: float = 0.0
+    position_pct: float = field(init=False)
+
+    # Auto-mined factor names
+    factor_names: list[str] = field(default_factory=lambda: [
+        {factor_names_str}
+    ])
+
+    def __post_init__(self) -> None:
+        if self.top_k <= 0:
+            raise ValueError(f"top_k must be positive, got {{self.top_k}}")
+        self.position_pct = 1.0 / self.top_k
+        self._model: Any = None
+        self._model_loaded: bool = False
+        self._bars_since_rebalance: int = 0
+        self._current_holdings: set[str] = set()
+        self._history: pd.DataFrame = pd.DataFrame()
+
+    @property
+    def name(self) -> str:
+        return "{config.strategy_name}"
+
+    def get_params(self) -> dict[str, Any]:
+        return {{
+            "model_path": self.model_path,
+            "top_k": self.top_k,
+            "rebalance_freq": self.rebalance_freq,
+            "min_prediction_threshold": self.min_prediction_threshold,
+        }}
+
+    def on_init(self, context: Any) -> None:
+        self._bars_since_rebalance = 0
+        self._current_holdings = set()
+        self._history = pd.DataFrame()
+        self._load_model()
+
+    def _load_model(self) -> None:
+        if not self.model_path:
+            return
+        path = Path(self.model_path)
+        if not path.exists():
+            logger.warning("Model file not found: %s", self.model_path)
+            return
+        try:
+            with open(path, "rb") as f:
+                self._model = pickle.load(f)
+            self._model_loaded = True
+            logger.info("Loaded model from %s", self.model_path)
+        except Exception as exc:
+            logger.error("Failed to load model: %s", exc)
+
+    def on_bar(self, context: Any, bar: Any) -> Optional[Signal]:
+        self._bars_since_rebalance += 1
+        row = self._extract_bar(bar)
+        if row is None:
+            return None
+
+        symbol = row["symbol"]
+        self._history = pd.concat(
+            [self._history, pd.DataFrame([row])],
+            ignore_index=True,
+        )
+
+        if self._bars_since_rebalance < self.rebalance_freq:
+            return None
+
+        score = self._predict(symbol)
+        if score is None:
+            return None
+
+        should_hold = score >= self.min_prediction_threshold
+        signal: Optional[Signal] = None
+        if should_hold and symbol not in self._current_holdings:
+            signal = Signal(
+                symbol=symbol,
+                side="buy",
+                weight=self.position_pct,
+                reason=f"Auto-generated alpha: score={{score:.6f}}",
+            )
+            self._current_holdings.add(symbol)
+        elif not should_hold and symbol in self._current_holdings:
+            signal = Signal(
+                symbol=symbol,
+                side="sell",
+                weight=self.position_pct,
+                reason=f"Auto-generated alpha: score={{score:.6f}}",
+            )
+            self._current_holdings.discard(symbol)
+
+        self._bars_since_rebalance = 0
+        return signal
+
+    def _predict(self, symbol: str) -> Optional[float]:
+        if self._model_loaded and self._model is not None:
+            try:
+                features = self._compute_features()
+                X = pd.DataFrame([features])
+                return float(self._model.predict(X)[0])
+            except Exception as exc:
+                logger.debug("Prediction failed for %s: %s", symbol, exc)
+        return None
+
+    def _compute_features(self) -> dict[str, float]:
+        df = self._history
+        features: dict[str, float] = {{}}
+        if len(df) < 20:
+            return features
+        closes = df["close"].values
+        for h in [1, 5, 10, 20]:
+            features[f"return_{{h}}d"] = float((closes[-1] / closes[-h - 1]) - 1.0) if len(closes) > h else 0.0
+        volumes = df.get("volume", pd.Series(np.ones(len(df)))).values
+        vol_ma20 = float(np.mean(volumes[-20:]))
+        features["volume_ratio"] = float(volumes[-1] / vol_ma20) if vol_ma20 > 0 else 1.0
+        return features
+
+    def _extract_bar(self, bar: Any) -> Optional[dict[str, Any]]:
+        if isinstance(bar, dict):
+            return {{
+                "symbol": bar.get("symbol", bar.get("order_book_id")),
+                "date": str(bar.get("date", bar.get("datetime"))),
+                "close": float(bar["close"]),
+                "volume": float(bar.get("volume", 0)),
+            }}
+        if isinstance(bar, pd.Series):
+            return {{
+                "symbol": bar.get("symbol", bar.get("order_book_id")),
+                "date": str(bar.get("date", bar.name)),
+                "close": float(bar["close"]),
+                "volume": float(bar.get("volume", 0)),
+            }}
+        symbol = getattr(bar, "symbol", getattr(bar, "order_book_id", None))
+        date = getattr(bar, "date", getattr(bar, "datetime", None))
+        close = getattr(bar, "close", None)
+        if symbol is None or close is None:
+            return None
+        return {{
+            "symbol": str(symbol),
+            "date": str(date) if date is not None else None,
+            "close": float(close),
+            "volume": float(getattr(bar, "volume", 0)),
+        }}
+'''
+    return code
+
+
+def step_3_store_code(job_id: str, config: StrategyGenerationConfig, code: str) -> str:
+    """Write generated strategy code to the artifact store.
+
+    Returns the artifact URI.
+    """
+    store = ArtifactStore()
+    key = store.generate_key(prefix="strategies", extension="py")
+    uri = store.upload(key=key, data=code.encode("utf-8"), content_type="text/x-python")
+    logger.info("[Step 3] Stored generated strategy at %s", uri)
+    return uri
+
+
+def step_4_notify_core(job_id: str, config: StrategyGenerationConfig, artifact_path: str) -> None:
+    """Notify the core service that a new strategy is available."""
+    logger.info(
+        "[Step 4] Notifying core service: strategy=%s, artifact=%s",
+        config.strategy_name,
+        artifact_path,
+    )
+
+
+# ------------------------------------------------------------------
+# Helpers
+# ------------------------------------------------------------------
+
+def get_result(job_id: str) -> GeneratedStrategy | None:
+    """Retrieve the result of a strategy generation job."""
+    return _job_store.get(job_id)
+
+
+def _notify_core_service(event: str, payload: dict[str, Any]) -> None:
+    """Notify the core trading service via Redis Pub/Sub (stub)."""
+    try:
+        import redis
+
+        r = redis.from_url(settings.redis_url)
+        r.publish("alphaforge:research:events", json.dumps({"event": event, **payload}))
+        logger.info("Notified core service: %s", event)
+    except Exception as exc:
+        logger.debug("Redis notification stub failed: %s", exc)

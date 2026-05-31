@@ -25,7 +25,8 @@ from typing import Any, Optional
 import numpy as np
 import pandas as pd
 
-from backend.app.strategy.base import BaseStrategy, Signal
+from app.strategy.base import BaseStrategy, Signal
+from app.strategy.config_schema import StrategyParamSchema
 
 
 @dataclass
@@ -85,6 +86,67 @@ class MultiFactorRankStrategy(BaseStrategy):
         self._history: pd.DataFrame = pd.DataFrame()
         self._bars_since_rebalance: int = 0
         self._current_holdings: set[str] = set()
+
+    @classmethod
+    def get_param_schema(cls) -> list[StrategyParamSchema]:
+        return [
+            StrategyParamSchema(
+                name="momentum_weight",
+                param_type="float",
+                default=0.25,
+                min=0.0,
+                max=1.0,
+                description="Weight for momentum factors.",
+            ),
+            StrategyParamSchema(
+                name="value_weight",
+                param_type="float",
+                default=0.25,
+                min=0.0,
+                max=1.0,
+                description="Weight for valuation factors.",
+            ),
+            StrategyParamSchema(
+                name="quality_weight",
+                param_type="float",
+                default=0.25,
+                min=0.0,
+                max=1.0,
+                description="Weight for quality/profitability factors.",
+            ),
+            StrategyParamSchema(
+                name="liquidity_weight",
+                param_type="float",
+                default=0.25,
+                min=0.0,
+                max=1.0,
+                description="Weight for liquidity/volume factors.",
+            ),
+            StrategyParamSchema(
+                name="top_n",
+                param_type="int",
+                default=20,
+                min=1,
+                max=500,
+                description="Number of top-ranked stocks to hold.",
+            ),
+            StrategyParamSchema(
+                name="lookback_days",
+                param_type="int",
+                default=63,
+                min=5,
+                max=252,
+                description="Historical window for factor computation.",
+            ),
+            StrategyParamSchema(
+                name="rebalance_freq",
+                param_type="int",
+                default=5,
+                min=1,
+                max=252,
+                description="Minimum bars between rebalances.",
+            ),
+        ]
 
     @property
     def name(self) -> str:

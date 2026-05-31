@@ -28,7 +28,8 @@ from typing import Any, Optional
 import numpy as np
 import pandas as pd
 
-from backend.app.strategy.base import BaseStrategy, Signal
+from app.strategy.base import BaseStrategy, Signal
+from app.strategy.config_schema import StrategyParamSchema
 
 
 @dataclass
@@ -77,6 +78,53 @@ class XGBoostAlphaStrategy(BaseStrategy):
         self._bars_since_rebalance: int = 0
         self._current_holdings: set[str] = set()
         self._model_loaded: bool = False
+
+    @classmethod
+    def get_param_schema(cls) -> list[StrategyParamSchema]:
+        return [
+            StrategyParamSchema(
+                name="model_path",
+                param_type="str",
+                default="",
+                description="Path to the serialized Qlib model (pickle file).",
+            ),
+            StrategyParamSchema(
+                name="predictions_path",
+                param_type="str",
+                default="",
+                description="Path to pre-computed predictions Parquet file.",
+            ),
+            StrategyParamSchema(
+                name="top_k",
+                param_type="int",
+                default=50,
+                min=1,
+                max=1000,
+                description="Number of top-ranked stocks to hold.",
+            ),
+            StrategyParamSchema(
+                name="prediction_horizon",
+                param_type="int",
+                default=5,
+                min=1,
+                max=252,
+                description="Forecast horizon in days.",
+            ),
+            StrategyParamSchema(
+                name="rebalance_freq",
+                param_type="int",
+                default=5,
+                min=1,
+                max=252,
+                description="Minimum bars between rebalances.",
+            ),
+            StrategyParamSchema(
+                name="min_prediction_threshold",
+                param_type="float",
+                default=0.0,
+                description="Minimum predicted return to trigger a buy.",
+            ),
+        ]
 
     @property
     def name(self) -> str:
