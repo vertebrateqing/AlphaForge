@@ -2,7 +2,7 @@
 
 from fastapi import APIRouter
 
-from app.api.v1 import auth, backtests, market, portfolios, research, strategies, trading
+from app.api.v1 import auth, backtests, market, portfolios, research, selection, strategies, trading, validation
 
 api_router = APIRouter()
 
@@ -13,3 +13,5 @@ api_router.include_router(portfolios.router, prefix="/portfolios", tags=["portfo
 api_router.include_router(backtests.router, prefix="/backtests", tags=["backtests"])
 api_router.include_router(research.router, prefix="/research", tags=["research"])
 api_router.include_router(trading.router, prefix="/trading", tags=["trading"])
+api_router.include_router(selection.router, prefix="/selection", tags=["selection"])
+api_router.include_router(validation.router, prefix="/validation", tags=["validation"])

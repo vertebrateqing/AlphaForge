@@ -29,6 +29,10 @@
         <el-icon><Cpu /></el-icon>
         <span>研究中心</span>
       </el-menu-item>
+      <el-menu-item index="/selection">
+        <el-icon><Filter /></el-icon>
+        <span>选股中心</span>
+      </el-menu-item>
       <el-menu-item index="/trading">
         <el-icon><Money /></el-icon>
         <span>交易面板</span>
@@ -50,6 +54,7 @@ import {
   Histogram,
   Collection,
   Cpu,
+  Filter,
   Money,
   Setting,
 } from '@element-plus/icons-vue'

@@ -31,6 +31,11 @@ const routes: RouteRecordRaw[] = [
     component: () => import('@/views/Research.vue'),
   },
   {
+    path: '/selection',
+    name: 'Selection',
+    component: () => import('@/views/Selection.vue'),
+  },
+  {
     path: '/trading',
     name: 'Trading',
     component: () => import('@/views/Trading.vue'),
