@@ -23,36 +23,40 @@ AlphaForge 是一个面向个人投资者的A股量化自动交易系统。用�
 
 ## 4. System Architecture
 
-### 4.1 分层架构
+### 4.1 微服务架构
+
+AlphaForge adopts a **modular microservices architecture**. The core trading system and the Auto-Research factor mining service are deployed as **independent services** communicating via message queue (RabbitMQ/Redis PubSub) and shared data stores. This isolation ensures that heavy factor mining workloads do not impact trading latency.
 
 ```
-┌──────────────────────────────────────────────────────────────┐
-│ Presentation Layer                                            │
-│ Vue 3 SPA — Dashboard, Charts, Strategy Config, Trade Log    │
-├──────────────────────────────────────────────────────────────┤
-│ API Gateway Layer                                             │
-│ FastAPI — RESTful API + WebSocket for real-time push         │
-│ Auth (JWT), Rate Limiting, Request Validation (Pydantic)     │
-├──────────────────────────────────────────────────────────────┤
-│ Service Layer                                                 │
-│ ┌──────────┐ ┌──────────┐ ┌──────────┐ ┌──────────┐         │
-│ │ Research │ │ Backtest │ │ Portfolio│ │ Trading  │         │
-│ │ Service  │ │ Service  │ │ Service  │ │ Service  │         │
-│ └──────────┘ └──────────┘ └──────────┘ └──────────┘         │
-│ ┌──────────┐ ┌──────────┐ ┌──────────┐                      │
-│ │ Strategy │ │ Risk     │ │ Data     │                      │
-│ │ Service  │ │ Service  │ │ Service  │                      │
-│ └──────────┘ └──────────┘ └──────────┘                      │
-├──────────────────────────────────────────────────────────────┤
-│ Engine Layer                                                  │
-│ Qlib (Research) │ RQAlpha (Backtest) │ vn.py (Execution)    │
-├──────────────────────────────────────────────────────────────┤
-│ Infrastructure Layer                                          │
-│ Celery (Task Queue) │ Redis (Cache/Broker) │ Event Bus       │
-├──────────────────────────────────────────────────────────────┤
-│ Data Layer                                                    │
-│ AkShare/Tushare │ MongoDB │ PostgreSQL │ Local File Cache   │
-└──────────────────────────────────────────────────────────────┘
+┌─────────────────────────────────────────────────────────────────────────────┐
+│ Presentation Layer                                                           │
+│ Vue 3 SPA — Dashboard, Charts, Strategy Config, Trade Log, Research Monitor │
+├─────────────────────────────────────────────────────────────────────────────┤
+│ API Gateway Layer                                                            │
+│ Core API (FastAPI) ──────────────── Auto-Research API (FastAPI)              │
+│ /api/v1/*  Auth, JWT              /research/v1/*  Factor, Model, Experiment  │
+├─────────────────────────────────────────────────────────────────────────────┤
+│                         Message Queue (Redis / RabbitMQ)                     │
+├──────────────────────┬──────────────────────────────────────────────────────┤
+│ Core Services        │ Auto-Research Service (Independent Deployable)       │
+│ ┌────────┬─────────┐ │ ┌──────────────────────────────────────────────────┐ │
+│ │Backtest│ Portfolio│ │ │ Auto-Research Engine                             │ │
+│ │Engine  │ Service  │ │ │ ┌────────────┐ ┌────────────┐ ┌──────────────┐  │ │
+│ ├────────┼─────────┤ │ │ │ Factor     │ │ Model      │ │ Experiment   │  │ │
+│ │Trading │ Risk    │ │ │ │ Miner      │ │ Trainer    │ │ Tracker      │  │ │
+│ ├────────┼─────────┤ │ │ │ (RD-Agent  │ │ (XGBoost/  │ │ (MLflow/     │  │ │
+│ │Strategy│ Data    │ │ │ │  inspired) │ │  LightGBM) │ │  custom)     │  │ │
+│ └────────┴─────────┘ │ │ └────────────┘ └────────────┘ └──────────────┘  │ │
+│                      │ │                                                   │ │
+│                      │ │ Shared: Qlib Data Format, MongoDB, Model Registry │ │
+│                      │ └──────────────────────────────────────────────────┘ │
+├──────────────────────┴──────────────────────────────────────────────────────┤
+│ Infrastructure Layer                                                         │
+│ Celery (Core Tasks) │ Redis (Cache/Broker) │ Event Bus │ MinIO (Artifacts)  │
+├─────────────────────────────────────────────────────────────────────────────┤
+│ Data Layer                                                                   │
+│ AkShare/Tushare │ MongoDB │ PostgreSQL │ Local File Cache │ Qlib Binary Dir  │
+└─────────────────────────────────────────────────────────────────────────────┘
 ```
 
 ### 4.2 数据流
@@ -102,22 +106,77 @@ Strategy Signal → Portfolio Service (allocation)
 - Collection: `instruments` — `{symbol, name, list_date, delist_date, exchange, industry}`
 - Collection: `finance` — `{symbol, date, ...财务指标}`
 
-### 5.2 Research Module (`backend/app/research/`)
+### 5.2 Research Module — Core Service (`backend/app/research/`)
 
-**Responsibility**: 因子挖掘、特征工程、AI模型训练。
+**Responsibility**: 因子注册、模型调用、实验追踪。**Training and factor mining are delegated to the Auto-Research microservice.**
 
 **Components**:
-- `qlib_integration.py`: Qlib数据提供者适配器，将MongoDB数据转为Qlib格式
-- `factor_store.py`: 因子注册、计算、存储。支持自定义因子和Qlib内置因子
-- `model_trainer.py`: 训练任务封装。支持XGBoost、LightGBM、LSTM、Transformer
-- `experiment_tracker.py`: 实验记录（超参数、指标、模型文件路径）
+- `qlib_integration.py`: Qlib data provider adapter (MongoDB → Qlib binary format)
+- `factor_store.py`: Factor registry and caching. Stores pre-computed factor values. Reads Auto-Research generated factors from shared store.
+- `model_client.py`: gRPC/HTTP client to Auto-Research service for model inference requests
+- `experiment_tracker.py`: Reads experiment metadata from Auto-Research service; stores summary in PostgreSQL
 
-**Factor Types**:
-- 价量因子：均线、MACD、RSI、布林带
-- 财务因子：PE、PB、ROE、营收增长率
-- 自定义因子：用户通过Python函数注册
+### 5.2a Auto-Research Microservice (`services/auto-research/`)
 
-**Future**: RD-Agent 自动因子挖掘管道（Phase 4）
+**Responsibility**: Automated factor mining, model training, strategy code generation. **Deployed independently** from the core trading system.
+
+**Why Independent?**
+- Factor mining is CPU/GPU intensive and long-running; isolating it prevents resource starvation of trading services
+- Auto-Research is not core business logic; it can be scaled, upgraded, or restarted without affecting live trading
+- Different dependency footprint (PyTorch, Transformers, AutoML libraries) vs lightweight trading stack
+
+**Service Architecture**:
+```
+Auto-Research Service (FastAPI + Celery Workers)
+├─ API Layer
+│  ├─ POST /research/v1/factors/mine     → Submit factor mining job
+│  ├─ GET  /research/v1/factors/{id}     → Query mining progress/results
+│  ├─ POST /research/v1/models/train     → Submit model training job
+│  ├─ GET  /research/v1/models/{id}      → Query training progress/results
+│  ├─ POST /research/v1/strategies/generate → Generate strategy code from mined factors
+│  └─ GET  /research/v1/experiments      → List experiments
+├─ Worker Layer (Celery + GPU optional)
+│  ├─ Factor Mining Task
+│  │  └─ RD-Agent inspired pipeline: data → idea generation → code generation → backtest validation
+│  ├─ Model Training Task
+│  │  └─ Qlib workflow: feature engineering → model training (XGBoost/LightGBM/NN) → IC analysis
+│  └─ Strategy Generation Task
+│     └─ Generate Python code implementing BaseStrategy from trained model + selected factors
+└─ Artifact Store (MinIO / S3)
+   ├─ models/       → Trained model artifacts (.pkl, .pt, .onnx)
+   ├─ factors/      → Factor definition files + computed factor data
+   ├─ strategies/   → Generated strategy Python modules
+   └─ experiments/  → Experiment logs, metrics, visualizations
+```
+
+**Communication with Core Service**:
+| Direction | Mechanism | Payload |
+|-----------|-----------|---------|
+| Core → Auto-Research | HTTP/gRPC API + Celery task submission | Training configs, data ranges |
+| Auto-Research → Core | Redis Pub/Sub + WebSocket push | Job completion events, new strategy available |
+| Shared State | MongoDB + MinIO | Factor data, model files, generated code |
+
+**Factor Mining Pipeline (Inspired by RD-Agent)**:
+1. **Data Ingestion**: Pull A-share universe data from MongoDB (via shared data layer)
+2. **Idea Generation**: LLM-based or template-based factor idea generation (e.g., "momentum + volume interaction")
+3. **Code Generation**: Generate Python factor computation functions
+4. **Backtest Validation**: Quick Qlib-based IC/return analysis on generated factors
+5. **Selection**: Rank factors by IC, stability, turnover; keep top-N
+6. **Publication**: Store factor definitions + computed values to shared store; notify core service
+
+**Supported Models (CPU/GPU)**:
+| Model | Type | Hardware | Best For |
+|-------|------|----------|----------|
+| LightGBM | Gradient Boosting | CPU | Default A-share alpha model, best Sharpe |
+| XGBoost | Gradient Boosting | CPU | Alternative to LightGBM, more regularization options |
+| TabNet | Neural Network | GPU | Interpretable deep learning for factor interactions |
+| Transformer (Autoformer) | Attention | GPU | Long-range time series dependencies |
+| MLP / LSTM | Neural Network | GPU | Baseline deep learning comparison |
+
+**Deployment**:
+- Standalone Docker Compose service: `auto-research` container
+- Can be deployed on a separate GPU-enabled machine
+- Communicates with core system only through message queue and shared storage
 
 ### 5.3 Backtest Module (`backend/app/backtest/`)
 
@@ -134,29 +193,76 @@ Strategy Signal → Portfolio Service (allocation)
 - 通过配置注入初始资金、手续费率、滑点模型
 - 回测结果序列化到MongoDB `backtest_results` collection
 
-### 5.4 Strategy Module (`backend/app/strategy/`)
+### 5.4 Strategy Abstraction Layer (`backend/app/strategy/`)
 
-**Responsibility**: 策略生命周期管理（注册、配置、启停、信号生成）。
+**Design Principle**: The core trading system is **decoupled from concrete strategy implementations**. All strategies — rule-based, ML-based, or Auto-Research generated — implement the same `BaseStrategy` interface. The system treats strategies as black boxes: it only sees `Signal` outputs and parameter configurations.
+
+**Architecture**:
+```
+Core System (Backtest / Portfolio / Trading)
+            │
+            ▼
+    ┌───────────────┐
+    │ Strategy      │  ← Registry, lifecycle, parameter validation
+    │ Service       │
+    └───────┬───────┘
+            │
+    ┌───────┴───────┐
+    │  BaseStrategy │  ← Abstract interface (Signal, params, on_bar)
+    │    Interface  │
+    └───────┬───────┘
+            │
+    ┌───────┼───────┬────────────────┐
+    ▼       ▼       ▼                ▼
+┌──────┐┌──────┐┌──────────┐ ┌──────────────┐
+│ Rule ││ ML   ││ Ensemble │ │ Auto-Research│
+│Based ││Model ││ Strategy │ │   Generated  │
+│(Dual ││(XGB, ││ (Multi   │ │   (Factor    │
+│  MA) ││ LGBM)││  Factor) │ │   Mining)    │
+└──────┘└──────┘└──────────┘ └──────────────┘
+```
 
 **Components**:
-- `registry.py`: 策略注册中心。支持规则型策略（Python类）和AI型策略（模型+推理逻辑）
-- `config_schema.py`: 策略参数Pydantic模型（均线周期、仓位比例等）
-- `signal_generator.py`: 根据策略逻辑生成买卖信号
-- `parameter_optimizer.py`: 参数网格搜索、遗传算法优化
+- `base.py`: `BaseStrategy` ABC and `Signal` dataclass — the **only contract** between strategies and the core system
+- `registry.py`: Strategy registry. Dynamically loads strategy classes from `app.strategy.examples.*` and user-uploaded modules. Supports hot-reload.
+- `adapter.py`: `StrategyAdapter` — wraps any `BaseStrategy` implementation, normalizes outputs, handles errors, enforces timeouts
+- `config_schema.py`: Pydantic models for strategy parameters. Each strategy declares its parameter schema via `get_param_schema()` classmethod.
+- `signal_generator.py`: Executes strategies on market data, collects signals, applies post-processing (deduplication, ranking)
+- `parameter_optimizer.py`: Grid search, Bayesian optimization (optuna), genetic algorithm for parameter tuning
 
-**Strategy Interface**:
+**Strategy Interface (Immutable Contract)**:
 ```python
 class BaseStrategy(ABC):
+    @classmethod
+    @abstractmethod
+    def get_param_schema(cls) -> dict: ...
+
     @property
     @abstractmethod
     def name(self) -> str: ...
 
     @abstractmethod
-    def on_bar(self, context, bar) -> Signal | None: ...
+    def on_bar(self, context: StrategyContext, bar: BarData) -> Signal | None: ...
 
     @abstractmethod
-    def get_params(self) -> dict: ...
+    def get_params(self) -> dict[str, Any]: ...
+
+    @abstractmethod
+    def set_params(self, params: dict[str, Any]) -> None: ...
 ```
+
+**Strategy Types**:
+| Type | Implementation | Execution | Data Needs |
+|------|---------------|-----------|-----------|
+| `rule` | Python class inheriting `BaseStrategy` | CPU, synchronous | OHLCV bars |
+| `ml` | Python class + pre-trained model file | CPU inference | OHLCV + factors |
+| `auto_research` | Generated code + model from Auto-Research service | CPU/GPU inference | Full factor universe |
+
+**Auto-Research Strategy Loading**:
+- Auto-Research service publishes trained models and generated strategy code to a shared artifact store (MinIO / S3-compatible)
+- Core system's `StrategyRegistry` polls or listens to MQ events for new strategies
+- Downloaded strategies are validated (AST check, import sandboxing) before registration
+- Auto-Research strategies implement the **same `BaseStrategy` interface** as hand-written ones
 
 ### 5.5 Portfolio Module (`backend/app/portfolio/`)
 
@@ -300,15 +406,38 @@ CREATED → SUBMITTED → PARTIAL_FILLED → FILLED
 
 ## 9. Deployment
 
-**Development**: Docker Compose (`docker-compose.yml`)
-- `api`: FastAPI服务
-- `worker`: Celery worker
-- `mongodb`: MongoDB 6.0+
-- `postgres`: PostgreSQL 15+
-- `redis`: Redis 7+
-- `frontend`: Nginx serving built SPA
+### 9.1 Development: Docker Compose
 
-**Production**: 单机Docker Compose即可满足个人量化需求。未来可扩展为K8s。
+```yaml
+# Core services (always running)
+api:          FastAPI core trading service        port 8000
+worker:       Celery worker for core tasks        —
+frontend:     Nginx serving Vue SPA               port 80
+mongodb:      MongoDB 7.0                         port 27017
+postgres:     PostgreSQL 15                       port 5432
+redis:        Redis 7                             port 6379
+
+# Auto-Research service (independent, optional GPU)
+auto-research: FastAPI research service            port 8001
+research-worker: Celery worker for GPU tasks       —
+minio:        S3-compatible artifact store        port 9000
+```
+
+### 9.2 Service Isolation
+
+| Service | Responsibility | Restart Impact | Resource Profile |
+|---------|---------------|----------------|-----------------|
+| `api` | Trading API, WebSocket | **High** — interrupts user access | Light CPU, low memory |
+| `worker` | Backtest, data sync, rebalance | Medium — tasks resume via Celery | Medium CPU, medium memory |
+| `auto-research` | Factor mining, model training | **None** on core trading | Heavy CPU/GPU, high memory |
+| `research-worker` | Long-running training jobs | None | GPU-bound |
+
+### 9.3 Production
+
+- Single-machine Docker Compose is sufficient for personal quant trading
+- `auto-research` can be deployed on a separate GPU workstation if needed
+- All inter-service communication goes through Redis or shared storage; no direct container coupling
+- Future: Kubernetes with HPA for `auto-research` workers
 
 ## 10. Security Considerations
 
