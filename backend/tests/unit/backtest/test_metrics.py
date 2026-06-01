@@ -47,6 +47,34 @@ def test_metrics_keys():
         "total_return", "annualized_return", "sharpe_ratio", "max_drawdown",
         "max_drawdown_duration", "win_rate", "profit_factor", "volatility",
         "calmar_ratio", "sortino_ratio", "total_trades",
+        # New metrics
+        "turnover_rate", "annualized_turnover",
+        "information_ratio", "excess_return", "tracking_error", "alpha", "beta",
     ]
     for key in expected_keys:
         assert key in result, f"Missing key: {key}"
+
+
+def test_turnover_rate():
+    daily_values = [{"date": f"2023-01-{i+1:02d}", "value": 100_000.0} for i in range(10)]
+    trades = [
+        {"date": "2023-01-03", "side": "sell", "proceeds": 20_000.0, "pnl": 500},
+        {"date": "2023-01-07", "side": "sell", "proceeds": 15_000.0, "pnl": -100},
+    ]
+    result = compute_metrics(daily_values, trades)
+    # turnover = (20000+15000) / 100000 = 0.35
+    assert abs(result["turnover_rate"] - 0.35) < 0.01
+
+
+def test_information_ratio_with_benchmark():
+    import pandas as pd
+    daily_values = [{"date": f"2023-01-{i+1:02d}", "value": 100_000 + i * 300} for i in range(20)]
+    # Benchmark flat
+    bench = pd.Series(
+        [0.0] * 20,
+        index=[f"2023-01-{i+1:02d}" for i in range(20)],
+    )
+    result = compute_metrics(daily_values, [], bench)
+    # Portfolio is consistently positive, so IR should be positive
+    assert result["information_ratio"] > 0
+    assert result["excess_return"] > 0

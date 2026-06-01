@@ -538,8 +538,9 @@ def run_backtest(
         start_date=bc["start_date"],
         end_date=bc["end_date"],
         initial_capital=float(bc["initial_capital"]),
-        commission_rate=float(bc["commission_rate"]),
-        slippage=float(bc["slippage"]),
+        commission_rate=float(bc.get("commission_rate", 0.0003)),
+        stamp_duty_rate=float(bc.get("stamp_duty_rate", 0.001)),
+        slippage=float(bc.get("slippage", 0.001)),
     )
 
     # Register our ephemeral strategy into the registry
@@ -558,8 +559,15 @@ def run_backtest(
         for dv in result.daily_values:
             dv["return_pct"] = round((dv["value"] / iv - 1) * 100, 4)
 
-    from app.backtest.metrics import compute_metrics
-    metrics = compute_metrics(result.daily_values, result.trades)
+    # Fetch benchmark returns for IR/alpha/beta
+    from app.backtest.metrics import compute_metrics, fetch_benchmark_returns
+    benchmark_sym = bc.get("benchmark", "sh000300")
+    try:
+        bench_rets = fetch_benchmark_returns(benchmark_sym, bc["start_date"], bc["end_date"])
+    except Exception:
+        bench_rets = None
+
+    metrics = compute_metrics(result.daily_values, result.trades, bench_rets)
     metrics["total_trades"] = len(result.trades)
     metrics["final_selection"] = list(result.final_positions.keys())
     return metrics

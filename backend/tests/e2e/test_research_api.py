@@ -11,7 +11,7 @@ def test_list_factors():
     assert r.status_code == 200
     factors = r.json()
     assert isinstance(factors, list)
-    assert len(factors) == 10  # 10 built-in factors
+    assert len(factors) >= 10  # expanded built-in factor library
     names = [f["name"] for f in factors]
     assert "momentum_20d" in names
     assert "rsi_14" in names

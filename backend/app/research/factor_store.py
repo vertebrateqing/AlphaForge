@@ -30,16 +30,28 @@ class FactorStore:
     def _register_builtins(self) -> None:
         """Register all built-in factors."""
         builtins = [
-            ("momentum_20d", "price_volume", "20-day price momentum", _momentum(20)),
-            ("momentum_5d", "price_volume", "5-day price momentum", _momentum(5)),
-            ("volatility_20d", "price_volume", "20-day rolling volatility of returns", _volatility(20)),
-            ("volume_ratio_5d", "price_volume", "5-day avg volume / 20-day avg volume", _volume_ratio()),
-            ("rsi_14", "price_volume", "14-period RSI", _rsi(14)),
-            ("macd_signal", "price_volume", "MACD signal line (12,26,9)", _macd_signal()),
-            ("bollinger_pct", "price_volume", "Price position within Bollinger Bands [0,1]", _bollinger_pct()),
-            ("price_to_ma20", "price_volume", "Close / 20-day simple moving average", _price_to_ma(20)),
-            ("high_low_range_5d", "price_volume", "(High-Low)/Low rolling over 5 days", _hl_range(5)),
-            ("turnover_proxy", "price_volume", "Proxy turnover: volume / 20d avg volume", _turnover_proxy()),
+            # ── 动量因子 ──
+            ("momentum_5d",    "price_volume", "5-day price momentum",  _momentum(5)),
+            ("momentum_20d",   "price_volume", "20-day price momentum", _momentum(20)),
+            ("momentum_60d",   "price_volume", "60-day price momentum", _momentum(60)),
+            ("momentum_12_1m", "price_volume",
+             "12-1 month momentum (skips last month to avoid reversal)",
+             _momentum_12_1()),
+            # ── 波动率因子 ──
+            ("volatility_20d",     "price_volume", "20-day rolling volatility", _volatility(20)),
+            ("volatility_60d",     "price_volume", "60-day rolling volatility", _volatility(60)),
+            ("downside_vol_20d",   "price_volume", "20-day downside volatility", _downside_volatility(20)),
+            ("max_drawdown_20d",   "price_volume", "Rolling 20-day max drawdown", _max_drawdown_factor(20)),
+            # ── 技术指标 ──
+            ("rsi_14",         "price_volume", "14-period RSI",           _rsi(14)),
+            ("macd_signal",    "price_volume", "MACD signal line (12,26,9)", _macd_signal()),
+            ("bollinger_pct",  "price_volume", "Price position within Bollinger Bands [0,1]", _bollinger_pct()),
+            ("price_to_ma20",  "price_volume", "Close / 20-day MA",       _price_to_ma(20)),
+            ("price_to_ma60",  "price_volume", "Close / 60-day MA",       _price_to_ma(60)),
+            # ── 成交量因子 ──
+            ("volume_ratio_5d",  "price_volume", "5d avg volume / 20d avg volume",  _volume_ratio()),
+            ("high_low_range_5d","price_volume", "(High-Low)/Low rolling 5 days",   _hl_range(5)),
+            ("turnover_proxy",   "price_volume", "Proxy turnover: volume / 20d avg",_turnover_proxy()),
         ]
         for name, category, desc, fn in builtins:
             self._registry[name] = {
@@ -105,12 +117,19 @@ class FactorStore:
         names: list[str],
         bars: pd.DataFrame,
         params: dict[str, Any] | None = None,
+        normalize: bool = False,
     ) -> pd.DataFrame:
-        """Compute multiple factors, return DataFrame with factor columns."""
+        """Compute multiple factors, return DataFrame with factor columns.
+
+        Args:
+            normalize: If True, apply MAD winsorization + z-score to each factor series.
+        """
         result: dict[str, pd.Series] = {}
         for name in names:
             try:
                 series = self.compute(name, bars, params)
+                if normalize:
+                    series = _mad_winsorize(series)
                 result[name] = series
             except Exception as exc:
                 logger.warning("Skipping factor '%s': %s", name, exc)
@@ -240,3 +259,82 @@ def _turnover_proxy() -> Callable[..., pd.Series]:
         ma20 = vol.rolling(20).mean()
         return vol / ma20.replace(0, np.nan)
     return compute
+
+
+def _momentum_12_1() -> Callable[..., pd.Series]:
+    """Standard 12-1 momentum: 12-month return excluding most recent month.
+
+    Avoids short-term reversal by skipping the last 21 trading days.
+    close[t-252] to close[t-21] / close[t-252] - 1
+    """
+    def compute(bars: pd.DataFrame, **_: Any) -> pd.Series:
+        closes = bars["close"].reset_index(drop=True).astype(float)
+        # Need at least 252 + 21 bars; result starts from bar 252
+        lagged_end   = closes.shift(21)     # close 21 days ago
+        lagged_start = closes.shift(252)    # close 252 days ago
+        return lagged_end / lagged_start.replace(0, np.nan) - 1.0
+    return compute
+
+
+def _downside_volatility(period: int) -> Callable[..., pd.Series]:
+    """Downside volatility: std of negative returns only."""
+    def compute(bars: pd.DataFrame, **_: Any) -> pd.Series:
+        closes  = bars["close"].reset_index(drop=True).astype(float)
+        returns = closes.pct_change()
+        def _dv(window: Any) -> float:
+            neg = window[window < 0]
+            return float(neg.std()) if len(neg) > 1 else 0.0
+        return returns.rolling(period).apply(_dv, raw=False)
+    return compute
+
+
+def _max_drawdown_factor(period: int) -> Callable[..., pd.Series]:
+    """Rolling max drawdown over `period` bars."""
+    def compute(bars: pd.DataFrame, **_: Any) -> pd.Series:
+        closes = bars["close"].reset_index(drop=True).astype(float)
+        def _mdd(window: Any) -> float:
+            peak = window.cummax()
+            dd   = (window - peak) / peak.replace(0, np.nan)
+            return float(dd.min())
+        return closes.rolling(period).apply(_mdd, raw=False)
+    return compute
+
+
+# ---------------------------------------------------------------------------
+# MAD (Median Absolute Deviation) winsorization + z-score normalisation
+# ---------------------------------------------------------------------------
+
+def _mad_winsorize(series: pd.Series, n_mad: float = 3.0) -> pd.Series:
+    """Apply MAD winsorization then z-score normalisation to a Series.
+
+    Standard A-share quant approach:
+      1. Compute median M and MAD = median(|x - M|)
+      2. Clip values to [M - n_mad*MAD, M + n_mad*MAD]
+      3. Z-score the clipped series
+
+    Returns normalised Series with same index. NaN rows preserved.
+    """
+    valid = series.dropna()
+    if len(valid) < 5:
+        return series
+
+    median = float(valid.median())
+    mad    = float((valid - median).abs().median())
+
+    if mad < 1e-10:
+        # All values equal after median → simple z-score
+        std = float(valid.std())
+        if std < 1e-10:
+            return pd.Series(0.0, index=series.index)
+        return (series - median) / std
+
+    lower = median - n_mad * mad
+    upper = median + n_mad * mad
+    clipped = series.clip(lower=lower, upper=upper)
+
+    mu  = float(clipped.mean())
+    std = float(clipped.std())
+    if std < 1e-10:
+        return pd.Series(0.0, index=series.index)
+
+    return (clipped - mu) / std

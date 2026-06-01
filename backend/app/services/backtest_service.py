@@ -108,15 +108,33 @@ class BacktestService:
                 end_date=str(run_in.end_date),
                 initial_capital=run_in.initial_capital,
                 commission_rate=run_in.commission_rate,
+                stamp_duty_rate=getattr(run_in, "stamp_duty_rate", 0.001),
                 slippage=run_in.slippage,
             )
 
             # Auto-register strategies
             _ensure_strategies_registered()
 
+            # Fetch benchmark returns for IR/alpha/beta
+            from app.backtest.metrics import fetch_benchmark_returns
+            benchmark_sym = getattr(run_in, "benchmark", "sh000300")
+            benchmark_rets = await asyncio.get_event_loop().run_in_executor(
+                None,
+                fetch_benchmark_returns,
+                benchmark_sym,
+                str(run_in.start_date),
+                str(run_in.end_date),
+            )
+
             loop = asyncio.get_event_loop()
             engine = BacktestEngine(bars_data)
             result = await loop.run_in_executor(None, engine.run, config)
+
+            # Re-compute metrics with benchmark
+            from app.backtest.metrics import compute_metrics
+            result.metrics.update(
+                compute_metrics(result.daily_values, result.trades, benchmark_rets)
+            )
 
             # Format results
             daily_returns_docs = [

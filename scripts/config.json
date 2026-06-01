@@ -22,7 +22,7 @@
 
   "model": {
     "type": "lightgbm",
-    "hybrid_alpha": 0.5,
+    "hybrid_alpha": 0.3,
     "hyperparams": {
       "n_estimators":      200,
       "learning_rate":     0.05,
@@ -48,12 +48,14 @@
   },
 
   "backtest": {
-    "start_date":      "2024-01-01",
-    "end_date":        "2026-03-31",
-    "initial_capital": 1000000,
-    "commission_rate": 0.0003,
-    "slippage":        0.001,
-    "rebalance_freq":  "monthly"
+    "start_date":       "2024-01-01",
+    "end_date":         "2026-03-31",
+    "initial_capital":  1000000,
+    "commission_rate":  0.0003,
+    "stamp_duty_rate":  0.001,
+    "slippage":         0.001,
+    "rebalance_freq":   "monthly",
+    "benchmark":        "sh000300"
   },
 
   "auto_factor_mining": {

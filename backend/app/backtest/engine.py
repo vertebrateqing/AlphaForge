@@ -28,7 +28,8 @@ class BacktestConfig:
     start_date: str = "2020-01-01"
     end_date: str = "2024-12-31"
     initial_capital: float = 1_000_000.0
-    commission_rate: float = 0.0003
+    commission_rate: float = 0.0003   # 双边手续费（买卖各收一次）
+    stamp_duty_rate: float = 0.001    # 印花税 0.1%，仅卖出时收取（A股规定）
     slippage: float = 0.001
 
 
@@ -216,16 +217,34 @@ class BacktestEngine:
             # 为此需要在循环外维护一个 deferred 队列。
             # （本轮先处理上一日 deferred，再把本日信号加入 deferred）
 
-            # 实际执行上一轮 deferred 的卖/买
+            # ── 执行上一日 deferred 订单（T+1日开盘成交）─────────────────────
+
+            # 卖出先执行：释放资金
             for sym, shares, prev_close in deferred_sells:
-                # 用 T+1 开盘价成交；若无数据则用前收盘价
-                sym_bars = bars_indexed.get(sym, {})
-                next_bar = sym_bars.get(date_str)
-                exec_px = next_bar["open"] if next_bar else prev_close
-                exec_px = exec_px * (1 - config.slippage)
                 if positions.get(sym, 0) <= 0:
                     continue
-                proceeds = shares * exec_px * (1 - config.commission_rate)
+                sym_bars = bars_indexed.get(sym, {})
+                next_bar = sym_bars.get(date_str)
+
+                if next_bar:
+                    open_px  = next_bar["open"]
+                    close_px = next_bar["close"]
+                    # 涨跌停判断：前收盘价作为基准
+                    # 跌停：开盘即封死跌停板，卖单无法成交
+                    limit_dn = prev_close * 0.901   # 主板±10%（略留余量）
+                    if open_px <= limit_dn and abs(open_px - close_px) < 0.001:
+                        logger.debug("Sell blocked by limit-down: %s on %s", sym, date_str)
+                        continue   # 跌停封板，卖单失败，继续持仓
+                    exec_px = open_px
+                else:
+                    # 停牌或数据缺失：无法成交，保留仓位
+                    logger.debug("Sell skipped (no data/suspended): %s on %s", sym, date_str)
+                    continue
+
+                exec_px *= (1 - config.slippage)
+                # A股卖出：手续费 + 印花税（0.1%仅卖出收取）
+                sell_cost_rate = config.commission_rate + config.stamp_duty_rate
+                proceeds = shares * exec_px * (1 - sell_cost_rate)
                 cost_basis = position_cost.get(sym, exec_px) * shares
                 pnl = proceeds - cost_basis
                 cash += proceeds
@@ -237,18 +256,37 @@ class BacktestEngine:
                     "price": exec_px,
                     "proceeds": proceeds,
                     "commission": shares * exec_px * config.commission_rate,
+                    "stamp_duty": shares * exec_px * config.stamp_duty_rate,
                     "pnl": pnl,
                 })
                 del positions[sym]
                 position_cost.pop(sym, None)
 
+            # 买入后执行
             for sym, weight, prev_close in deferred_buys:
                 if sym in positions:
                     continue
                 sym_bars = bars_indexed.get(sym, {})
                 next_bar = sym_bars.get(date_str)
-                exec_px = next_bar["open"] if next_bar else prev_close
-                exec_px = exec_px * (1 + config.slippage)
+
+                if next_bar:
+                    open_px  = next_bar["open"]
+                    close_px = next_bar["close"]
+                    # 涨停判断：涨停板封死，买单无法成交
+                    limit_up = prev_close * 1.099   # 主板±10%
+                    if open_px >= limit_up and abs(open_px - close_px) < 0.001:
+                        logger.debug("Buy blocked by limit-up: %s on %s", sym, date_str)
+                        continue   # 涨停封板，买单失败
+                    # 停牌（成交量为0）：无法成交
+                    if next_bar.get("volume", 1) == 0:
+                        logger.debug("Buy skipped (suspended): %s on %s", sym, date_str)
+                        continue
+                    exec_px = open_px
+                else:
+                    logger.debug("Buy skipped (no data): %s on %s", sym, date_str)
+                    continue
+
+                exec_px *= (1 + config.slippage)
                 alloc_cash = portfolio_value * weight
                 alloc_cash = min(alloc_cash, cash * 0.95)
                 if alloc_cash < exec_px * 100:
@@ -270,6 +308,7 @@ class BacktestEngine:
                     "price": exec_px,
                     "proceeds": -cost,
                     "commission": shares_n * exec_px * config.commission_rate,
+                    "stamp_duty": 0.0,
                     "pnl": 0.0,
                 })
 

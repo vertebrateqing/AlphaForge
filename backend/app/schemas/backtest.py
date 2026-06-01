@@ -20,8 +20,10 @@ class BacktestRunCreate(BaseModel):
     start_date: date
     end_date: date
     initial_capital: float = 1_000_000.0
-    commission_rate: float = 0.0003
+    commission_rate: float = 0.0003   # 双边手续费
+    stamp_duty_rate: float = 0.001    # 印花税（仅卖出）
     slippage: float = 0.001
+    benchmark: str = "sh000300"       # 基准指数（用于IR/alpha/beta）
 
     # Legacy fields for backward compatibility
     portfolio_id: int | None = None

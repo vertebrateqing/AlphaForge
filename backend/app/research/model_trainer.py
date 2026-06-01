@@ -85,8 +85,12 @@ class ModelTrainer:
         test_ratio: float,
     ) -> dict[str, Any]:
         """Synchronous training logic run in thread pool."""
-        # Compute features
-        features_df = self._factor_store.compute_batch(factor_names, bars_df)
+        # Ensure chronological order to prevent temporal data leakage in train/test split
+        if "date" in bars_df.columns:
+            bars_df = bars_df.sort_values("date").reset_index(drop=True)
+
+        # Compute features with MAD normalisation
+        features_df = self._factor_store.compute_batch(factor_names, bars_df, normalize=True)
         if features_df.empty:
             raise ModelTrainingError("No features computed - check factor names")
 
