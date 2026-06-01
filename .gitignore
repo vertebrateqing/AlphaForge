@@ -86,3 +86,11 @@ redis_data/
 
 # Qlib
 qlib_data/
+
+# MLflow experiment tracking (auto-generated, not source code)
+mlruns/
+mlartifacts/
+
+# Model artifacts (large binary files)
+*.pkl
+/tmp/alphaforge_*
