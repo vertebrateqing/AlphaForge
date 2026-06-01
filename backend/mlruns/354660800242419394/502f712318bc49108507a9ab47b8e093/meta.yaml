@@ -1,0 +1,14 @@
+artifact_uri: file:///Users/liqing/Study/LLM/AlphaForge/backend/mlruns/354660800242419394/502f712318bc49108507a9ab47b8e093/artifacts
+end_time: 1780327447538
+entry_point_name: ''
+experiment_id: '354660800242419394'
+lifecycle_stage: active
+run_id: 502f712318bc49108507a9ab47b8e093
+run_name: mlflow_recorder
+source_name: ''
+source_type: 4
+source_version: ''
+start_time: 1780327438629
+status: 4
+tags: []
+user_id: liqing

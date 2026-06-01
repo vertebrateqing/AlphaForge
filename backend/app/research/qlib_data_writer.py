@@ -86,13 +86,16 @@ class QlibDataWriter:
         instruments: list[tuple[str, str, str]] = []  # (symbol, start, end)
         for sym, df in normalised.items():
             try:
-                feat_dir = self.qlib_dir / "features" / sym
+                # Qlib CN region uses SH/SZ prefix: 600xxx→SH600xxx, others→SZ0xxxxx
+                qlib_sym = self._to_qlib_symbol(sym)
+                # Qlib FileFeatureStorage expects lowercase dir + ".{freq}.bin" suffix
+                # e.g. features/sh600519/close.day.bin  (NOT SH600519/close.bin)
+                feat_dir = self.qlib_dir / "features" / qlib_sym.lower()
                 if feat_dir.exists() and not overwrite:
                     logger.debug("Skipping %s (already exists, overwrite=False)", sym)
-                    # Still record for instruments file
                     start_d = df["date"].iloc[0]
                     end_d = df["date"].iloc[-1]
-                    instruments.append((sym, start_d, end_d))
+                    instruments.append((qlib_sym, start_d, end_d))
                     written += 1
                     continue
 
@@ -120,16 +123,25 @@ class QlibDataWriter:
                     for local_i, global_i in enumerate(sym_idx):
                         arr[global_i] = values[local_i]
 
-                    # Replace NaN with 0.0 (Qlib convention for missing data)
                     arr = np.nan_to_num(arr, nan=0.0)
 
-                    bin_path = feat_dir / f"{field}.bin"
+                    # Qlib binary format: first float32 = start_index (calendar position),
+                    # then N float32 values (one per trading day in global calendar).
+                    # FileFeatureStorage reads: fp.read(4) → start_index, then data.
+                    first_valid_idx = next(
+                        (i for i, v in enumerate(arr) if v != 0.0), 0
+                    )
+                    bin_path = feat_dir / f"{field}.day.bin"
                     with open(bin_path, "wb") as fh:
-                        fh.write(struct.pack(f"<{n_days}f", *arr))
+                        # Header: start_index as float32
+                        fh.write(struct.pack("<f", float(first_valid_idx)))
+                        # Data: values from start_index onwards
+                        fh.write(struct.pack(f"<{n_days - first_valid_idx}f",
+                                             *arr[first_valid_idx:]))
 
-                instruments.append((sym, start_d, end_d))
+                instruments.append((qlib_sym, start_d, end_d))
                 written += 1
-                logger.debug("Wrote symbol %s (%d rows)", sym, len(df))
+                logger.debug("Wrote symbol %s → %s (%d rows)", sym, qlib_sym, len(df))
 
             except Exception as exc:
                 logger.error("Failed to write symbol %s: %s", sym, exc)
@@ -169,6 +181,21 @@ class QlibDataWriter:
             (self.qlib_dir / "calendars" / "day.txt").exists()
             and (self.qlib_dir / "instruments").exists()
         )
+
+    @staticmethod
+    def _to_qlib_symbol(code: str) -> str:
+        """Convert 6-digit A-share code to Qlib CN format (SH/SZ prefix).
+
+        Qlib CN region stores instruments as SH600519, SZ000001, etc.
+        Shanghai: codes starting with 6 or 9 → SH prefix
+        Shenzhen: codes starting with 0, 1, 2, 3 → SZ prefix
+        """
+        code = code.strip().upper()
+        if code.startswith(("SH", "SZ")):
+            return code
+        if code.startswith(("6", "9")):
+            return f"SH{code}"
+        return f"SZ{code}"
 
     def download_cn_data(self) -> None:
         """Download Qlib CN data using Qlib's official script (chenditc community source)."""

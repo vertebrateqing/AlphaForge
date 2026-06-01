@@ -92,9 +92,10 @@ class TestPipeline:
         traj = _make_trajectory(rank_ic=0.05, seed=2)
         new_factors = pipeline._screen_and_register([traj])
         all_factors = pipeline._build_factor_list(new_factors)
-        # Should include built-in factors
-        assert "momentum_20d" in all_factors
-        # And the new LLM factor
+        # When Qlib is ready, factor list uses Alpha158 (KMID, ROC5, etc.)
+        # When Qlib is not ready, falls back to FactorStore built-ins (momentum_20d, etc.)
+        assert len(all_factors) > 0
+        # The new LLM factor should always be included
         assert "test_momentum_2" in all_factors
 
     def test_code_to_callable_valid(self):

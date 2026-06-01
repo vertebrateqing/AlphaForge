@@ -10,11 +10,20 @@ import numpy as np
 import pandas as pd
 import pytest
 
+import app.research.qlib_factor_store as _qfs_mod
 from app.research.qlib_factor_store import (
     ALPHA158_FIELDS,
     ALPHA360_FIELDS,
     QlibFactorStore,
 )
+
+
+@pytest.fixture(autouse=True)
+def reset_qlib_singleton():
+    """Reset the module-level _QLIB_INITIALIZED singleton before each test."""
+    _qfs_mod._QLIB_INITIALIZED = False
+    yield
+    _qfs_mod._QLIB_INITIALIZED = False
 
 
 # ---------------------------------------------------------------------------
