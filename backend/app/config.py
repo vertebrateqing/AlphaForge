@@ -48,5 +48,10 @@ class Settings(BaseSettings):
     qlib_provider_uri: str = "/data/qlib"
     auto_research_max_workers: int = 4
 
+    # Qlib
+    qlib_data_dir: str = "~/.qlib/qlib_data/cn_data"
+    qlib_region: str = "cn"
+    qlib_factor_set: str = "alpha158"
+
 
 settings = Settings()

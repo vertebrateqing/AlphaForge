@@ -160,11 +160,10 @@ def build_backend_components(cfg: dict[str, Any]) -> tuple[Any, Any, Any]:
     from app.selection.filter import StockFilter
     from app.selection.scorer import StockScorer
 
-    factor_store  = FactorStore(db=None)   # no MongoDB — in-memory registry
+    # Use with_builtins() for backward compat: the loop runner relies on the
+    # 16 built-in pandas factors for scoring and IC mining.
+    factor_store  = FactorStore.with_builtins(db=None)
 
-    # Register the expanded factor library from config into FactorStore
-    # Only factors listed in config["factors"] are used; FactorStore already
-    # has 10 built-ins. For factors not in FactorStore, they are silently skipped.
     stock_filter  = StockFilter()
     stock_scorer  = StockScorer(factor_store=factor_store, model_trainer=None)
 

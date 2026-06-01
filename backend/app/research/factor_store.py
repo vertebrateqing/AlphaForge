@@ -28,7 +28,17 @@ class FactorStore:
         self._register_builtins()
 
     def _register_builtins(self) -> None:
-        """Register all built-in factors."""
+        """Built-in factors removed. Use QlibFactorStore for Alpha158/360.
+        LLM-generated factors are registered dynamically via register().
+        """
+        pass
+
+    @classmethod
+    def with_builtins(cls, db: Any = None) -> "FactorStore":
+        """Create FactorStore with the old 16 built-in factors registered.
+        Used for backward compatibility and testing only.
+        """
+        store = cls(db=db)
         builtins = [
             # ── 动量因子 ──
             ("momentum_5d",    "price_volume", "5-day price momentum",  _momentum(5)),
@@ -54,14 +64,8 @@ class FactorStore:
             ("turnover_proxy",   "price_volume", "Proxy turnover: volume / 20d avg",_turnover_proxy()),
         ]
         for name, category, desc, fn in builtins:
-            self._registry[name] = {
-                "name": name,
-                "category": category,
-                "description": desc,
-                "params_schema": None,
-                "created_at": datetime.utcnow().isoformat(),
-            }
-            self._fns[name] = fn
+            store.register(name, category, fn, description=desc)
+        return store
 
     def register(
         self,

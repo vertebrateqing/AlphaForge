@@ -45,3 +45,6 @@ lightgbm>=4.0,<5.0
 xgboost>=2.0,<3.0
 scikit-learn>=1.4,<2.0
 scipy>=1.12,<2.0
+
+# Qlib — AI-driven quantitative research
+pyqlib>=0.9.0,<1.0

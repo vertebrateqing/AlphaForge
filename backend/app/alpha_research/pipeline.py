@@ -40,6 +40,7 @@ from app.backtest.metrics import compute_metrics, fetch_benchmark_returns
 from app.research.experiment_tracker import ExperimentTracker
 from app.research.factor_store import FactorStore
 from app.research.model_trainer import ModelTrainer
+from app.research.qlib_factor_store import ALPHA158_FIELDS, QlibFactorStore
 from app.schemas.selection import (
     FactorWeight,
     FilterConfig,
@@ -130,8 +131,12 @@ class AlphaResearchPipeline:
         self.config    = config
         self.bars_dict = bars_dict
 
-        # Shared FactorStore — registers both built-ins and LLM-generated factors
-        self._factor_store = FactorStore(db=None)
+        # When merge_with_builtins is True, load the 16 legacy built-in factors
+        # so they are available as fallback when Qlib data is not present.
+        if config.merge_with_builtins:
+            self._factor_store = FactorStore.with_builtins(db=None)
+        else:
+            self._factor_store = FactorStore(db=None)
         self._tracker      = ExperimentTracker(db=None)
         self._trainer      = ModelTrainer(
             self._tracker,
@@ -140,6 +145,16 @@ class AlphaResearchPipeline:
         )
         self._filter = StockFilter()
         self._scorer = StockScorer(factor_store=self._factor_store)
+
+        # Try Qlib first
+        try:
+            from app.config import settings
+            self._qlib_factor_store: QlibFactorStore | None = QlibFactorStore(
+                qlib_dir=settings.qlib_data_dir,
+                fallback_factor_store=self._factor_store,
+            )
+        except Exception:
+            self._qlib_factor_store = None
 
     # ── Public API ───────────────────────────────────────────────────────
 
@@ -188,12 +203,10 @@ class AlphaResearchPipeline:
         # IC metrics from evaluator (already computed during evolution)
         ic_metrics = self._best_ic_metrics(trajectories)
 
-        train_metrics = await self._trainer.train(
+        train_metrics = await self._train_model(
             experiment_id=experiment_id,
-            model_type=self.config.model_type,
-            factor_names=all_factor_names,
-            bars_df=panel_bars,
-            forward_days=self.config.forward_days,
+            all_factor_names=all_factor_names,
+            panel_bars=panel_bars,
         )
         await self._tracker.log_metrics(experiment_id, train_metrics)
         if train_metrics.get("model_path"):
@@ -287,17 +300,77 @@ class AlphaResearchPipeline:
     # ── Step 2: Build factor list ─────────────────────────────────────────
 
     def _build_factor_list(self, new_factor_names: list[str]) -> list[str]:
-        """Combine new LLM factors with selected built-ins."""
+        """Combine new LLM factors with Qlib Alpha158 or FactorStore built-ins."""
+        if self._qlib_factor_store and self._qlib_factor_store.is_ready:
+            # Use Alpha158 names + any LLM factors
+            base = list(ALPHA158_FIELDS)
+            extra = [n for n in new_factor_names if n not in base]
+            return base + extra
+        # Fallback: use whatever is in FactorStore + new
         if self.config.merge_with_builtins:
-            # Use all registered factors (built-ins + new)
             all_names = [f["name"] for f in self._factor_store.list_factors()]
         else:
-            all_names = new_factor_names if new_factor_names else [
-                f["name"] for f in self._factor_store.list_factors()
-            ]
+            all_names = new_factor_names or [f["name"] for f in self._factor_store.list_factors()]
         return all_names
 
-    # ── Step 3a: Build panel training dataset ────────────────────────────
+    # ── Step 3a: Train model (Qlib LGBModel or sklearn fallback) ─────────
+
+    async def _train_model(
+        self,
+        experiment_id: str,
+        all_factor_names: list[str],
+        panel_bars: pd.DataFrame,
+    ) -> dict[str, Any]:
+        """Train model: use Qlib LGBModel if available, else sklearn GBR.
+
+        Attempts to instantiate ``QlibFactorStore`` / ``QlibModelTrainer``
+        and train on Alpha158 features.  If Qlib data is not present, or any
+        step raises, falls back silently to the existing ``ModelTrainer``.
+
+        Args:
+            experiment_id: Unique identifier passed to the underlying trainer.
+            all_factor_names: Factor names used for the sklearn fallback path.
+            panel_bars: Cross-sectional panel DataFrame for the fallback path.
+
+        Returns:
+            Metrics dict (ic, rank_ic, …, model_path).
+        """
+        try:
+            from app.config import settings  # noqa: PLC0415
+            from app.research.qlib_factor_store import QlibFactorStore  # noqa: PLC0415
+            from app.research.qlib_model_trainer import QlibModelTrainer  # noqa: PLC0415
+
+            qlib_fs = QlibFactorStore(qlib_dir=settings.qlib_data_dir)
+            if qlib_fs.is_ready:
+                trainer = QlibModelTrainer(
+                    self._tracker,
+                    qlib_fs,
+                    models_dir=self.config.models_dir,
+                )
+                symbols = list(self.bars_dict.keys())
+                return await trainer.train(
+                    experiment_id=experiment_id,
+                    instruments=symbols,
+                    train_start=self.config.backtest_start,
+                    train_end=self.config.train_end_date,
+                    valid_start=self.config.train_end_date,
+                    valid_end=self.config.backtest_end,
+                    test_start=self.config.train_end_date,
+                    test_end=self.config.backtest_end,
+                )
+        except Exception as exc:
+            logger.warning("QlibModelTrainer failed, using fallback: %s", exc)
+
+        # Fallback: existing ModelTrainer (sklearn GBR / LightGBM)
+        return await self._trainer.train(
+            experiment_id=experiment_id,
+            model_type=self.config.model_type,
+            factor_names=all_factor_names,
+            bars_df=panel_bars,
+            forward_days=self.config.forward_days,
+        )
+
+    # ── Step 3b: Build panel training dataset ────────────────────────────
 
     def _build_panel_bars(self, train_end: str) -> pd.DataFrame | None:
         """Concatenate bars from all symbols into one DataFrame for training.

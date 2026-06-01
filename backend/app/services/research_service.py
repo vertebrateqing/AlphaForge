@@ -61,7 +61,32 @@ class ResearchService:
         self._train_tasks: dict[str, dict[str, Any]] = {}
 
     async def list_factors(self, category: str | None = None) -> list[FactorOut]:
-        """List all registered factors."""
+        """List all registered factors.
+
+        Prefers Qlib Alpha158 names when Qlib data is available; falls back to
+        the in-memory FactorStore registry otherwise.
+        """
+        # Try Qlib first
+        try:
+            from app.config import settings
+            from app.research.qlib_factor_store import ALPHA158_FIELDS, QlibFactorStore
+
+            qfs = QlibFactorStore(qlib_dir=settings.qlib_data_dir)
+            if qfs.is_ready:
+                return [
+                    FactorOut(
+                        name=n,
+                        category="price_volume",
+                        description=f"Qlib Alpha158 factor: {n}",
+                        params_schema=None,
+                    )
+                    for n in ALPHA158_FIELDS
+                    if category is None or category == "price_volume"
+                ]
+        except Exception:
+            pass
+
+        # Fallback: existing behavior
         metas = self._factor_store.list_factors(category)
         return [
             FactorOut(

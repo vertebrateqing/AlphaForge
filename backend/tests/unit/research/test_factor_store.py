@@ -30,7 +30,9 @@ def _make_bars(n: int = 100, start_price: float = 50.0) -> pd.DataFrame:
 class TestFactorStore:
     @pytest.fixture
     def store(self) -> FactorStore:
-        return FactorStore()
+        # FactorStore.__init__ no longer registers built-ins (Qlib migration).
+        # Use with_builtins() to get the legacy 16 built-in factors for these tests.
+        return FactorStore.with_builtins()
 
     def test_list_factors_returns_builtins(self, store: FactorStore) -> None:
         factors = store.list_factors()

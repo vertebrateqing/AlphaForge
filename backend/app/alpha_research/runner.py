@@ -122,7 +122,8 @@ class AlphaResearchRunner:
             from app.alpha_research.quality_gate import FactorQualityGate
             from app.alpha_research.factor_library import FactorLibrary
             from app.research.factor_store import FactorStore
-            self.quality_gate = FactorQualityGate(FactorStore(db=None), anthropic_client)
+            # Use with_builtins() so quality gate can check redundancy against built-in factors
+            self.quality_gate = FactorQualityGate(FactorStore.with_builtins(db=None), anthropic_client)
             lib_path = Path(config.save_dir) / "factor_library.json"
             self.factor_library = FactorLibrary(lib_path)
 
