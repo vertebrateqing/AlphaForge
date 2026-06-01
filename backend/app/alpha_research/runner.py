@@ -1,0 +1,303 @@
+"""AlphaResearch Runner: top-level entry point for evolutionary factor discovery.
+
+Orchestrates the full pipeline:
+  1. Controller decides next task (Original / Mutation / Crossover)
+  2. LLM generates hypothesis (via mutation/crossover operators or direct prompt)
+  3. FactorCoder generates Python factor code from hypothesis
+  4. FactorEvaluator computes IC/RankIC on historical bars
+  5. FeedbackGenerator produces structured feedback
+  6. Trajectory is stored; controller advances state
+  7. Repeat until max_rounds reached or early-stop triggered
+
+Usage:
+    runner = AlphaResearchRunner.from_config(cfg, bars_dict, client)
+    async for update in runner.run():
+        print(update)
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import time
+import uuid
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, AsyncIterator
+
+import pandas as pd
+
+from app.alpha_research.evaluator import FactorEvaluator
+from app.alpha_research.factor_coder import FactorCoder
+from app.alpha_research.feedback import FeedbackGenerator
+from app.alpha_research.trajectory import (
+    BacktestMetrics,
+    FactorSpec,
+    RoundPhase,
+    StrategyTrajectory,
+    TrajectoryPool,
+)
+from app.alpha_research.evolution import (
+    EvolutionConfig,
+    EvolutionController,
+    EvolutionTask,
+    MutationOperator,
+    CrossoverOperator,
+)
+
+logger = logging.getLogger(__name__)
+
+
+@dataclass
+class RunnerConfig:
+    """Configuration for one full evolution run."""
+    # Research seed directions (user-provided or auto-generated)
+    research_directions: list[str] = field(default_factory=lambda: [
+        "Momentum and trend following in price action",
+        "Volume and liquidity signals",
+        "Volatility and risk regime factors",
+    ])
+
+    evolution: EvolutionConfig = field(default_factory=EvolutionConfig)
+
+    # Data settings
+    universe:     list[str] = field(default_factory=list)
+    start_date:   str = "2022-01-01"
+    end_date:     str = "2025-12-31"
+    forward_days: int = 5
+
+    # Early stopping
+    target_rank_ic:  float = 0.05   # stop if best RankIC exceeds this
+    min_ic_win_rate: float = 0.55
+
+    # Output
+    save_dir: str = "/tmp/alphaforge_alpha_research"
+
+
+@dataclass
+class ProgressUpdate:
+    """Emitted after each trajectory completes."""
+    task_id:       str
+    phase:         str
+    round_idx:     int
+    direction_id:  str
+    hypothesis:    str
+    metrics:       BacktestMetrics
+    feedback:      str
+    elapsed_s:     float
+    is_best:       bool
+    controller_summary: dict[str, Any]
+
+
+class AlphaResearchRunner:
+    """Runs the full evolutionary factor discovery loop."""
+
+    def __init__(
+        self,
+        config: RunnerConfig,
+        bars_dict: dict[str, pd.DataFrame],
+        anthropic_client: Any | None = None,
+    ) -> None:
+        self.config    = config
+        self.bars_dict = bars_dict
+
+        # Initialise components
+        self.coder     = FactorCoder(anthropic_client)
+        self.evaluator = FactorEvaluator(forward_days=config.forward_days)
+        self.feedback  = FeedbackGenerator(anthropic_client)
+        self.mutation  = MutationOperator(anthropic_client)
+        self.crossover = CrossoverOperator(anthropic_client)
+
+        ec = config.evolution
+        ec.save_dir = config.save_dir
+        ec.num_directions = len(config.research_directions)
+        ec.forward_days   = config.forward_days
+        self.pool       = TrajectoryPool(Path(config.save_dir) / "pool.json")
+        self.controller = EvolutionController(ec, pool=self.pool)
+
+    # ── Public API ──────────────────────────────────────────────────────
+
+    async def run(self) -> AsyncIterator[ProgressUpdate]:
+        """Run the evolution loop, yielding progress updates."""
+        logger.info("Starting AlphaResearch evolution: %d directions, %d rounds",
+                    self.config.evolution.num_directions,
+                    self.config.evolution.max_rounds)
+
+        while not self.controller.is_complete():
+            task = self.controller.get_next_task()
+            if task is None:
+                break
+
+            t0 = time.time()
+            traj = await self._execute_task(task)
+            elapsed = round(time.time() - t0, 1)
+
+            self.controller.report_complete(traj)
+
+            best = self.controller.best_trajectory()
+            is_best = best is not None and best.trajectory_id == traj.trajectory_id
+
+            yield ProgressUpdate(
+                task_id           = task.task_id,
+                phase             = task.phase.value,
+                round_idx         = task.round_idx,
+                direction_id      = task.direction_id,
+                hypothesis        = traj.hypothesis,
+                metrics           = traj.metrics,
+                feedback          = traj.feedback,
+                elapsed_s         = elapsed,
+                is_best           = is_best,
+                controller_summary= self.controller.summary(),
+            )
+
+            # Early stopping
+            if traj.metrics.rank_ic >= self.config.target_rank_ic:
+                logger.info(
+                    "Early stop: RankIC=%.4f >= target=%.4f",
+                    traj.metrics.rank_ic, self.config.target_rank_ic,
+                )
+                break
+
+        logger.info("Evolution complete. Summary: %s", self.controller.summary())
+
+    def best_factors(self) -> list[FactorSpec]:
+        """Return the factors from the best trajectory."""
+        best = self.controller.best_trajectory()
+        return best.factors if best else []
+
+    def export_factor_library(self) -> list[dict[str, Any]]:
+        """Export all valid trajectories as a factor library (JSON-serialisable)."""
+        return [
+            {
+                "name":       f.name,
+                "description": f.description,
+                "hypothesis": f.hypothesis,
+                "expression": f.expression,
+                "code":       f.code,
+                "rank_ic":    t.metrics.rank_ic,
+                "ic_ir":      t.metrics.ic_ir,
+                "phase":      t.phase.value,
+                "trajectory_id": t.trajectory_id,
+            }
+            for t in self.pool.all_trajectories()
+            if t.metrics.is_valid()
+            for f in t.factors
+        ]
+
+    # ── Task execution ───────────────────────────────────────────────────
+
+    async def _execute_task(self, task: EvolutionTask) -> StrategyTrajectory:
+        """Execute one task: generate hypothesis → code → evaluate → feedback."""
+        hypothesis, reasoning, observation = self._build_hypothesis(task)
+
+        # Generate factor code
+        sample_bars = next(iter(self.bars_dict.values()), pd.DataFrame())
+        loop = asyncio.get_event_loop()
+        factors: list[FactorSpec] = await loop.run_in_executor(
+            None,
+            lambda: self.coder.generate(
+                hypothesis,
+                reasoning,
+                n_factors=self.config.evolution.n_factors_per_traj,
+                sample_bars=sample_bars,
+            ),
+        )
+
+        # Evaluate factors
+        if factors and self.bars_dict:
+            primary = factors[0]
+            metrics: BacktestMetrics = await loop.run_in_executor(
+                None,
+                lambda: self.evaluator.evaluate(primary, self.bars_dict),
+            )
+        else:
+            metrics = BacktestMetrics()
+
+        # Build trajectory (needed for feedback)
+        traj_id = StrategyTrajectory.make_id(
+            task.direction_id, task.round_idx, task.phase
+        )
+        traj = StrategyTrajectory(
+            trajectory_id = traj_id,
+            direction_id  = task.direction_id,
+            round_idx     = task.round_idx,
+            phase         = task.phase,
+            hypothesis    = hypothesis,
+            reasoning     = reasoning,
+            observation   = observation,
+            factors       = factors,
+            metrics       = metrics,
+            parent_ids    = task.parent_ids,
+        )
+
+        # Generate feedback
+        best = self.controller.best_trajectory()
+        best_metrics = best.metrics if best else None
+        fb_result = await loop.run_in_executor(
+            None,
+            lambda: self.feedback.generate(traj, best_metrics),
+        )
+        traj.feedback = fb_result.to_text()
+
+        logger.info(
+            "[%s round=%d dir=%s] RankIC=%.4f ICIR=%.3f | %s",
+            task.phase.value, task.round_idx, task.direction_id,
+            metrics.rank_ic, metrics.ic_ir, hypothesis[:60],
+        )
+        return traj
+
+    def _build_hypothesis(
+        self, task: EvolutionTask
+    ) -> tuple[str, str, str]:
+        """Derive hypothesis from task context.
+
+        Returns (hypothesis, reasoning, observation).
+        """
+        if task.phase == RoundPhase.ORIGINAL:
+            # Use the user-provided research direction for this direction_id
+            idx = int(task.direction_id) % len(self.config.research_directions)
+            seed = self.config.research_directions[idx]
+            return seed, f"Initial exploration of: {seed}", ""
+
+        if task.phase == RoundPhase.MUTATION:
+            parent_id = task.parent_ids[0] if task.parent_ids else None
+            parent = self.pool.get(parent_id) if parent_id else None
+            if parent is None:
+                # Fallback: treat as original
+                idx = int(task.direction_id) % len(self.config.research_directions)
+                seed = self.config.research_directions[idx]
+                return seed, "Mutation fallback (no parent)", ""
+            result = self.mutation.generate(parent)
+            return (
+                result.get("hypothesis", parent.hypothesis),
+                result.get("reasoning", ""),
+                result.get("observation", ""),
+            )
+
+        if task.phase == RoundPhase.CROSSOVER:
+            parents = [
+                p for pid in task.parent_ids
+                if (p := self.pool.get(pid)) is not None
+            ]
+            if len(parents) < 2:
+                # Fallback
+                return "Hybrid momentum-volume strategy", "Crossover fallback", ""
+            result = self.crossover.generate(parents)
+            return (
+                result.get("hypothesis", ""),
+                result.get("fusion_logic", ""),
+                result.get("innovation", ""),
+            )
+
+        return "Explore market alpha", "", ""
+
+    # ── Factory ──────────────────────────────────────────────────────────
+
+    @classmethod
+    def from_config(
+        cls,
+        config: RunnerConfig,
+        bars_dict: dict[str, pd.DataFrame],
+        anthropic_client: Any | None = None,
+    ) -> "AlphaResearchRunner":
+        return cls(config, bars_dict, anthropic_client)

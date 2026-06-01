@@ -40,6 +40,9 @@ class Settings(BaseSettings):
     tushare_token: str = ""
     akshare_proxy: str = ""
 
+    # LLM (Claude) — required for evolutionary factor discovery
+    anthropic_api_key: str = ""
+
     # Research / ML
     models_dir: str = "/data/models"
     qlib_provider_uri: str = "/data/qlib"
