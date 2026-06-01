@@ -82,35 +82,73 @@ if __name__ == "__main__":
     MODELS_DIR    = Path("/tmp/alphaforge_pipeline_models")
     MODELS_DIR.mkdir(parents=True, exist_ok=True)
 
-    UNIVERSE_RAW = [
-        "600519", "000001", "000858", "601318", "600036",
-        "600900", "601166", "600276", "000651", "002415",
-        "601888", "000333", "002594", "600309", "601012",
-        "000568", "002714", "600406", "603259", "601601",
-    ]
-
-    UNIVERSE_NAMES = {
-        "600519":"贵州茅台", "000001":"平安银行", "000858":"五粮液",
-        "601318":"中国平安", "600036":"招商银行", "600900":"长江电力",
-        "601166":"兴业银行", "600276":"恒瑞医药", "000651":"格力电器",
-        "002415":"海康威视", "601888":"中国国旅", "000333":"美的集团",
-        "002594":"比亚迪",   "600309":"万华化学", "601012":"隆基绿能",
-        "000568":"泸州老窖", "002714":"牧原股份", "600406":"国电南瑞",
-        "603259":"药明康德", "601601":"中国太保",
-    }
-
     def to_qlib(code: str) -> str:
         return f"SH{code}" if code.startswith(("6", "9")) else f"SZ{code}"
 
+    # ── 股票池：支持 ALPHAFORGE_UNIVERSE=csi300 或 --config 参数 ────
+    _universe_src = os.environ.get("ALPHAFORGE_UNIVERSE", "")
+    _config_file  = None
+    for _arg in sys.argv[1:]:
+        if _arg.startswith("--config="):
+            _config_file = _arg.split("=", 1)[1]
+        elif _arg == "--config" and sys.argv.index(_arg) + 1 < len(sys.argv):
+            _config_file = sys.argv[sys.argv.index(_arg) + 1]
+
+    _ar_cfg: dict = {}
+    if _config_file and Path(_config_file).exists():
+        import json as _json
+        _ar_cfg = _json.loads(Path(_config_file).read_text())
+        _universe_src = _ar_cfg.get("universe", _universe_src)
+        log(f"  配置文件: {_config_file}  (phase={_ar_cfg.get('phase','?')})")
+
+    if _universe_src == "csi300" or _ar_cfg.get("universe") == "csi300":
+        # 优先使用 config 里已经保存的股票代码列表（避免重复请求）
+        _saved_codes = _ar_cfg.get("universe_codes", [])
+        if len(_saved_codes) >= 100:
+            UNIVERSE_RAW = _saved_codes
+            log(f"  股票池  : CSI300 {len(UNIVERSE_RAW)} 只（来自配置缓存）")
+        else:
+            log("  正在从 AkShare 获取沪深300成分股...")
+            import akshare as _ak
+            try:
+                _df300 = _ak.index_stock_cons_weight_csindex(symbol="000300")
+                UNIVERSE_RAW = _df300["成分券代码"].astype(str).str.zfill(6).tolist()
+                log(f"  股票池  : CSI300 {len(UNIVERSE_RAW)} 只（实时获取）")
+            except Exception as _e:
+                log(f"  ⚠ CSI300 获取失败 ({_e})，使用默认20只")
+                UNIVERSE_RAW = [
+                    "600519","000001","000858","601318","600036",
+                    "600900","601166","600276","000651","002415",
+                    "601888","000333","002594","600309","601012",
+                    "000568","002714","600406","603259","601601",
+                ]
+    else:
+        UNIVERSE_RAW = [
+            "600519","000001","000858","601318","600036",
+            "600900","601166","600276","000651","002415",
+            "601888","000333","002594","600309","601012",
+            "000568","002714","600406","603259","601601",
+        ]
+        log(f"  股票池  : 默认 {len(UNIVERSE_RAW)} 只（设置 ALPHAFORGE_UNIVERSE=csi300 启用全量）")
+
+    UNIVERSE_NAMES: dict = {}   # 300只时不维护中文名映射
     UNIVERSE_QLIB = [to_qlib(c) for c in UNIVERSE_RAW]
 
-    TRAIN_START = "2018-01-01";  TRAIN_END = "2021-12-31"
-    VALID_START = "2022-01-01";  VALID_END = "2022-12-31"
-    TEST_START  = "2023-01-01";  TEST_END  = "2024-06-30"
-    DATA_START  = "2016-01-01";  DATA_END  = "2024-12-31"
-    TOPK = 5;  N_DROP = 2;  ACCOUNT = 10_000_000
+    # ── 时间段：优先读 config，否则用默认 ───────────────────────────
+    TRAIN_START = _ar_cfg.get("train_start", "2018-01-01")
+    TRAIN_END   = _ar_cfg.get("train_end",   "2021-12-31")
+    VALID_START = _ar_cfg.get("valid_start", "2022-01-01")
+    VALID_END   = _ar_cfg.get("valid_end",   "2022-12-31")
+    TEST_START  = _ar_cfg.get("test_start",  "2023-01-01")
+    TEST_END    = _ar_cfg.get("test_end",    "2024-06-30")
+    DATA_START  = "2016-01-01";  DATA_END = "2024-12-31"
+    TOPK    = _ar_cfg.get("topk",   30)
+    N_DROP  = _ar_cfg.get("n_drop",  5)
+    ACCOUNT = 10_000_000
 
-    log(f"  股票池  : {len(UNIVERSE_RAW)} 只  ({', '.join(UNIVERSE_RAW[:4])}...)")
+    # ── 模型超参：优先读 config ──────────────────────────────────────
+    _mp = _ar_cfg.get("model_params", {})
+
     log(f"  训练期  : {TRAIN_START} ~ {TRAIN_END}")
     log(f"  验证期  : {VALID_START} ~ {VALID_END}")
     log(f"  测试期  : {TEST_START} ~ {TEST_END}")
@@ -308,23 +346,17 @@ if __name__ == "__main__":
 
     section("阶段 4 / 8 — LightGBM 模型训练（QuantaAlpha 超参数）")
 
-    QLIB_PARAMS = {
-        "loss":                "mse",
-        "learning_rate":       0.1,
-        "max_depth":           8,
-        "num_leaves":          210,
-        "colsample_bytree":    0.8879,
-        "subsample":           0.8789,
-        "lambda_l1":           205.6999,
-        "lambda_l2":           580.9768,
-        "num_threads":         4,
-        "seed":                42,
-        "early_stopping_rounds": 50,
-        "n_estimators":        500,
-        "min_child_samples":   100,
+    # 默认超参来自 QuantaAlpha，可被 alpha_research_config.json 覆盖
+    _defaults = {
+        "loss": "mse", "learning_rate": 0.1, "max_depth": 8,
+        "num_leaves": 210, "colsample_bytree": 0.8879, "subsample": 0.8789,
+        "lambda_l1": 205.6999, "lambda_l2": 580.9768, "num_threads": 4,
+        "seed": 42, "early_stopping_rounds": 50, "n_estimators": 500,
+        "min_child_samples": 100,
     }
+    QLIB_PARAMS = {**_defaults, **_mp}   # config 覆盖默认值
 
-    step("4.1  超参数（来自 QuantaAlpha configs/backtest.yaml）")
+    step("4.1  超参数（QuantaAlpha 默认值，可被 alpha_research_config.json 覆盖）")
     for k, v in QLIB_PARAMS.items():
         log(f"    {k:<30} = {v}")
 

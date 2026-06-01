@@ -1,0 +1,40 @@
+{
+  "_comment": "AlphaForge evolutionary factor discovery config. Driven by /alpha-research skill.",
+  "run_id": null,
+  "phase": "original",
+  "direction": 0,
+  "hypothesis": "Not started — run /alpha-research to begin",
+  "reasoning": "",
+  "parent_run_ids": [],
+  "universe": "csi300",
+  "universe_codes": [],
+  "train_start": "2018-01-01",
+  "train_end": "2021-12-31",
+  "valid_start": "2022-01-01",
+  "valid_end": "2022-12-31",
+  "test_start": "2023-01-01",
+  "test_end": "2024-06-30",
+  "topk": 30,
+  "n_drop": 5,
+  "model_params": {
+    "n_estimators": 500,
+    "learning_rate": 0.1,
+    "max_depth": 8,
+    "num_leaves": 210,
+    "colsample_bytree": 0.8879,
+    "subsample": 0.8789,
+    "lambda_l1": 205.6999,
+    "lambda_l2": 580.9768,
+    "num_threads": 4,
+    "seed": 42,
+    "early_stopping_rounds": 50,
+    "min_child_samples": 100
+  },
+  "objective": {
+    "target_rank_ic": 0.06,
+    "target_ir": 0.8,
+    "max_iterations": 15,
+    "min_rank_ic_to_commit": 0.01,
+    "max_drawdown_floor": -0.25
+  }
+}
