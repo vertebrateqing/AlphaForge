@@ -170,6 +170,33 @@ class QlibDataWriter:
             and (self.qlib_dir / "instruments").exists()
         )
 
+    def download_cn_data(self) -> None:
+        """Download Qlib CN data using Qlib's official script (chenditc community source)."""
+        import subprocess
+        import sys
+
+        cmd = [
+            sys.executable, "-m", "qlib.cli.data",
+            "qlib_data", "--target_dir", str(self.qlib_dir), "--region", "cn",
+        ]
+        result = subprocess.run(cmd, capture_output=True, text=True)
+        if result.returncode != 0:
+            logger.warning(
+                "Official download failed, using community source: %s", result.stderr[:200]
+            )
+            # Fallback: community source wget
+            import urllib.request
+
+            url = "https://github.com/chenditc/investment_data/releases/latest/download/qlib_bin.tar.gz"
+            logger.info("Downloading from %s", url)
+            tarball = "/tmp/qlib_bin.tar.gz"
+            urllib.request.urlretrieve(url, tarball)
+            import tarfile
+
+            with tarfile.open(tarball, "r:gz") as tf:
+                tf.extractall(str(self.qlib_dir))
+            logger.info("Qlib CN data downloaded to %s", self.qlib_dir)
+
     # ------------------------------------------------------------------
     # Internal helpers
     # ------------------------------------------------------------------
