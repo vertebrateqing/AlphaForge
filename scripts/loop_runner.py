@@ -3,33 +3,42 @@ AlphaForge Auto-Research Loop Runner
 =====================================
 One complete iteration:
   1. Read config.json
-  2. Fetch market data (cached)
-  3. Hard-filter universe
-  4. Train model with current hyperparams
-  5. Score all stocks (hybrid: ML + factor)
-  6. Simulate monthly-rebalance backtest
-  7. Compute metrics
-  8. Write result to loop_history.jsonl
-  9. Exit 0 (improvement over baseline) or 1 (no improvement)
+  2. Fetch market data (Sina/AkShare, cached)
+  3. Hard-filter  ← backend/app/selection/filter.py   (StockFilter)
+  4. Train model  ← backend/app/research/model_trainer.py (ModelTrainer)
+  5. Score stocks ← backend/app/selection/scorer.py    (StockScorer)
+  6. Select top-N ← backend/app/selection/selector.py  (StockSelector)
+  7. Backtest     ← backend/app/backtest/engine.py      (BacktestEngine, T+1 fixed)
+  8. Metrics      ← backend/app/backtest/metrics.py     (compute_metrics)
+  9. Write loop_history.jsonl + loop_log.md
+ 10. Exit 0 (improved) or 1 (not improved)
 
-Claude reads loop_history.jsonl and decides what to change in config.json.
+All business logic lives in the backend. This script is only:
+  - config.json reading
+  - AkShare data fetching + local Parquet cache
+  - glue between backend modules
+  - history/log writing
+  - exit code signalling for Claude's commit/revert decision
 """
 
 from __future__ import annotations
 
-import sys
-import os
+import asyncio
+import calendar
 import json
+import os
+import re
+import sys
 import time
 import warnings
-import calendar
 from datetime import date, datetime
 from pathlib import Path
+from typing import Any
 
 warnings.filterwarnings("ignore")
 
-SCRIPTS_DIR  = Path(__file__).parent
-BACKEND_DIR  = SCRIPTS_DIR.parent / "backend"
+SCRIPTS_DIR = Path(__file__).parent
+BACKEND_DIR = SCRIPTS_DIR.parent / "backend"
 sys.path.insert(0, str(BACKEND_DIR))
 
 import numpy as np
@@ -37,15 +46,15 @@ import pandas as pd
 
 CONFIG_FILE  = SCRIPTS_DIR / "config.json"
 HISTORY_FILE = SCRIPTS_DIR / "loop_history.jsonl"
+LOG_FILE     = SCRIPTS_DIR / "loop_log.md"
 CACHE_DIR    = SCRIPTS_DIR / ".cache"
 CACHE_DIR.mkdir(exist_ok=True)
-
 
 # ─────────────────────────────────────────────
 # Config helpers
 # ─────────────────────────────────────────────
 
-def load_config() -> dict:
+def load_config() -> dict[str, Any]:
     with open(CONFIG_FILE) as f:
         return json.load(f)
 
@@ -68,6 +77,7 @@ def _sina_sym(code: str) -> str:
 
 
 def fetch_bars(symbol: str, start: str, end: str) -> pd.DataFrame:
+    """Fetch OHLCV from Sina AkShare, with local Parquet cache."""
     cache = CACHE_DIR / f"{symbol}.parquet"
     if cache.exists():
         try:
@@ -98,18 +108,13 @@ def fetch_bars(symbol: str, start: str, end: str) -> pd.DataFrame:
     return df[(df["date"] >= start) & (df["date"] <= end)].reset_index(drop=True)
 
 
-def get_universe(cfg: dict) -> list[str]:
+def get_universe(cfg: dict[str, Any]) -> list[str]:
     import akshare as ak  # type: ignore[import]
     u = cfg["data"]["universe"]
-    if u == "csi300":
+    sym_map = {"csi300": "000300", "csi500": "000905", "csi1000": "000852"}
+    if u in sym_map:
         try:
-            df = ak.index_stock_cons_weight_csindex(symbol="000300")
-            return df["成分券代码"].astype(str).str.zfill(6).tolist()
-        except Exception:
-            pass
-    elif u == "csi500":
-        try:
-            df = ak.index_stock_cons_weight_csindex(symbol="000905")
+            df = ak.index_stock_cons_weight_csindex(symbol=sym_map[u])
             return df["成分券代码"].astype(str).str.zfill(6).tolist()
         except Exception:
             pass
@@ -134,7 +139,6 @@ def fetch_all(universe: list[str], start: str, end: str) -> dict[str, pd.DataFra
             bars[sym] = df
         if i % 50 == 0:
             print(f"    {i}/{len(universe)}  loaded={len(bars)}", flush=True)
-        # throttle only if no cache
         if not (CACHE_DIR / f"{sym}.parquet").exists():
             time.sleep(0.3)
     print(f"  Done: {len(bars)}/{len(universe)} valid", flush=True)
@@ -142,676 +146,447 @@ def fetch_all(universe: list[str], start: str, end: str) -> dict[str, pd.DataFra
 
 
 # ─────────────────────────────────────────────
-# Factor computation
+# Backend component bootstrap
 # ─────────────────────────────────────────────
 
-# ── 全量因子库 ──────────────────────────────────────────────────────────────
-# 参考：WorldQuant Alpha101、Qlib Alpha158、国内券商多因子报告
-# 分类：动量(MOM)、均值回归(REV)、波动率(VOL)、成交量(VOL2)、
-#       技术指标(TECH)、价格结构(STRUCT)、自动挖掘(AUTO)
-#
-# AUTO 因子是通过对现有因子做数学变换自动生成的合成因子，
-# 名称格式：auto_{op}_{base}，例如 auto_log_momentum_20d
-# ──────────────────────────────────────────────────────────────────────────
+def build_backend_components(cfg: dict[str, Any]) -> tuple[Any, Any, Any]:
+    """Instantiate backend FactorStore, StockFilter, StockScorer.
 
-# 所有内置因子 + 方向（+1=越高越好，-1=越低越好）
-ALL_FACTORS: dict[str, int] = {
-    # --- 动量类 ---
-    "momentum_1d":         1,   # 日收益（反转信号，短周期）
-    "momentum_5d":         1,
-    "momentum_10d":        1,
-    "momentum_20d":        1,
-    "momentum_60d":        1,   # 中期动量
-    "momentum_120d":       1,   # 长期动量（12个月效应）
-    # --- 均值回归 ---
-    "reversal_1d":        -1,   # 短期反转（日内冲高后回落）
-    "reversal_5d":        -1,
-    # --- 波动率类 ---
-    "volatility_5d":      -1,
-    "volatility_20d":     -1,
-    "volatility_60d":     -1,
-    "downside_vol_20d":   -1,   # 下行波动率
-    # --- 技术指标 ---
-    "rsi_6":               1,
-    "rsi_14":              1,
-    "rsi_26":              1,
-    "macd_signal":         1,
-    "macd_hist":           1,   # MACD柱（动量加速）
-    "bollinger_pct":       1,
-    "bollinger_width":    -1,   # 布林带宽度（波动率代理）
-    "atr_14":             -1,   # 平均真实波幅
-    # --- 均线相关 ---
-    "price_to_ma5":        1,
-    "price_to_ma10":       1,
-    "price_to_ma20":       1,
-    "price_to_ma60":       1,
-    "ma5_to_ma20":         1,   # 金叉信号
-    "ma20_to_ma60":        1,
-    # --- 成交量类 ---
-    "volume_ratio_5d":     1,
-    "volume_ratio_10d":    1,
-    "turnover_proxy":      1,
-    "volume_momentum":     1,   # 成交量动量（量价齐升）
-    "price_volume_corr":   1,   # 价量相关性
-    # --- 价格结构 ---
-    "high_low_range_5d":  -1,
-    "high_low_range_20d": -1,
-    "close_to_high_20d":   1,   # 价格在近期高点位置
-    "close_to_low_20d":   -1,   # 距近期低点
-    "gap_up":              1,   # 跳空缺口
-    # --- 自动挖掘因子（数学变换合成）---
-    "auto_log_momentum_20d":    1,   # log(1 + momentum_20d)
-    "auto_rank_rsi_14":         1,   # RSI分位数排名
-    "auto_mom_vol_ratio":       1,   # momentum_20d / volatility_20d（风险调整动量）
-    "auto_vol_trend":          -1,   # volatility_20d / volatility_60d（波动率趋势）
-    "auto_price_accel":         1,   # momentum_5d - momentum_20d（动量加速度）
-    "auto_volume_surprise":     1,   # (volume_ratio_5d - 1) * momentum_5d（放量涨）
-}
-
-
-def compute_factor(name: str, bars: pd.DataFrame) -> float | None:
-    """Compute a single factor value from OHLCV bars. Returns None if insufficient data."""
-    if len(bars) < 30:
-        return None
-    c  = bars["close"].astype(float).values
-    v  = bars["volume"].astype(float).values
-    h  = bars["high"].astype(float).values
-    lo = bars["low"].astype(float).values
-    try:
-        # ── 动量 ──
-        if name == "momentum_1d":
-            return float(c[-1] / c[-2] - 1) if len(c) >= 2 else None
-        if name == "momentum_5d":
-            return float(c[-1] / c[-6] - 1) if len(c) >= 6 else None
-        if name == "momentum_10d":
-            return float(c[-1] / c[-11] - 1) if len(c) >= 11 else None
-        if name == "momentum_20d":
-            return float(c[-1] / c[-21] - 1) if len(c) >= 21 else None
-        if name == "momentum_60d":
-            return float(c[-1] / c[-61] - 1) if len(c) >= 61 else None
-        if name == "momentum_120d":
-            return float(c[-1] / c[-121] - 1) if len(c) >= 121 else None
-
-        # ── 反转 ──
-        if name == "reversal_1d":
-            return float(c[-2] / c[-3] - 1) if len(c) >= 3 else None
-        if name == "reversal_5d":
-            return float(c[-6] / c[-11] - 1) if len(c) >= 11 else None
-
-        # ── 波动率 ──
-        def _vol(n: int) -> float | None:
-            if len(c) <= n: return None
-            return float(np.std(np.diff(c[-(n+1):]) / c[-(n+1):-1]))
-        if name == "volatility_5d":  return _vol(5)
-        if name == "volatility_20d": return _vol(20)
-        if name == "volatility_60d": return _vol(60)
-        if name == "downside_vol_20d":
-            if len(c) < 21: return None
-            rets = np.diff(c[-21:]) / c[-21:-1]
-            down = rets[rets < 0]
-            return float(np.std(down)) if len(down) > 2 else 0.0
-
-        # ── RSI ──
-        def _rsi(n: int) -> float | None:
-            if len(c) < n + 1: return None
-            d = np.diff(c[-(n+1):])
-            g = np.mean(np.maximum(d, 0)); l = np.mean(np.maximum(-d, 0))
-            rs = g / l if l > 1e-10 else 100
-            return float(100 - 100 / (1 + rs))
-        if name == "rsi_6":  return _rsi(6)
-        if name == "rsi_14": return _rsi(14)
-        if name == "rsi_26": return _rsi(26)
-
-        # ── MACD ──
-        if name in ("macd_signal", "macd_hist"):
-            if len(c) < 35: return None
-            cs = pd.Series(c)
-            macd_line = cs.ewm(span=12, adjust=False).mean() - cs.ewm(span=26, adjust=False).mean()
-            signal    = macd_line.ewm(span=9, adjust=False).mean()
-            if name == "macd_signal": return float(signal.iloc[-1])
-            return float((macd_line - signal).iloc[-1])
-
-        # ── 布林带 ──
-        if name in ("bollinger_pct", "bollinger_width"):
-            if len(c) < 20: return None
-            ma = np.mean(c[-20:]); std = np.std(c[-20:])
-            u = ma + 2*std; l = ma - 2*std
-            if name == "bollinger_width":
-                return float((u - l) / ma) if ma > 0 else None
-            return float(np.clip((c[-1]-l)/(u-l) if (u-l)>1e-10 else 0.5, 0, 1))
-
-        # ── ATR ──
-        if name == "atr_14":
-            if len(h) < 15: return None
-            trs = [max(h[i]-lo[i], abs(h[i]-c[i-1]), abs(lo[i]-c[i-1]))
-                   for i in range(-14, 0)]
-            return float(np.mean(trs))
-
-        # ── 均线 ──
-        def _ma(n: int) -> float | None:
-            return float(np.mean(c[-n:])) if len(c) >= n else None
-        if name == "price_to_ma5":  return (c[-1]/_ma(5)) if _ma(5) else None
-        if name == "price_to_ma10": return (c[-1]/_ma(10)) if _ma(10) else None
-        if name == "price_to_ma20": return (c[-1]/_ma(20)) if _ma(20) else None
-        if name == "price_to_ma60": return (c[-1]/_ma(60)) if _ma(60) else None
-        if name == "ma5_to_ma20":
-            m5, m20 = _ma(5), _ma(20)
-            return float(m5/m20) if m5 and m20 else None
-        if name == "ma20_to_ma60":
-            m20, m60 = _ma(20), _ma(60)
-            return float(m20/m60) if m20 and m60 else None
-
-        # ── 成交量 ──
-        def _vma(n: int) -> float | None:
-            return float(np.mean(v[-n:])) if len(v) >= n else None
-        if name == "volume_ratio_5d":
-            vm5, vm20 = _vma(5), _vma(20)
-            return float(vm5/vm20) if vm5 and vm20 else None
-        if name == "volume_ratio_10d":
-            vm10, vm20 = _vma(10), _vma(20)
-            return float(vm10/vm20) if vm10 and vm20 else None
-        if name == "turnover_proxy":
-            return float(v[-1] / np.mean(v[-20:])) if len(v) >= 20 else None
-        if name == "volume_momentum":
-            if len(v) < 11: return None
-            return float(np.mean(v[-5:]) / np.mean(v[-11:-5]) - 1)
-        if name == "price_volume_corr":
-            if len(c) < 20: return None
-            return float(np.corrcoef(c[-20:], v[-20:])[0, 1])
-
-        # ── 价格结构 ──
-        if name == "high_low_range_5d":
-            return float(np.mean((h[-5:]-lo[-5:])/np.maximum(lo[-5:],1e-10))) if len(h) >= 5 else None
-        if name == "high_low_range_20d":
-            return float(np.mean((h[-20:]-lo[-20:])/np.maximum(lo[-20:],1e-10))) if len(h) >= 20 else None
-        if name == "close_to_high_20d":
-            if len(h) < 20: return None
-            max_h = np.max(h[-20:])
-            return float(c[-1] / max_h) if max_h > 0 else None
-        if name == "close_to_low_20d":
-            if len(lo) < 20: return None
-            min_l = np.min(lo[-20:])
-            return float(c[-1] / min_l) if min_l > 0 else None
-        if name == "gap_up":
-            return float(c[-1] / h[-2] - 1) if len(c) >= 2 else None
-
-        # ── 自动挖掘合成因子 ──
-        if name == "auto_log_momentum_20d":
-            m = compute_factor("momentum_20d", bars)
-            return float(np.log1p(max(m, -0.99))) if m is not None else None
-        if name == "auto_rank_rsi_14":
-            r = compute_factor("rsi_14", bars)
-            return float(r / 100.0) if r is not None else None
-        if name == "auto_mom_vol_ratio":
-            m = compute_factor("momentum_20d", bars)
-            vol = compute_factor("volatility_20d", bars)
-            return float(m / vol) if m is not None and vol and vol > 1e-6 else None
-        if name == "auto_vol_trend":
-            v20 = compute_factor("volatility_20d", bars)
-            v60 = compute_factor("volatility_60d", bars)
-            return float(v20 / v60) if v20 is not None and v60 and v60 > 1e-6 else None
-        if name == "auto_price_accel":
-            m5  = compute_factor("momentum_5d", bars)
-            m20 = compute_factor("momentum_20d", bars)
-            return float(m5 - m20) if m5 is not None and m20 is not None else None
-        if name == "auto_volume_surprise":
-            vr = compute_factor("volume_ratio_5d", bars)
-            m5 = compute_factor("momentum_5d", bars)
-            return float((vr - 1) * m5) if vr is not None and m5 is not None else None
-
-    except Exception:
-        return None
-    return None
-
-
-def zscore(arr: np.ndarray) -> np.ndarray:
-    s = np.std(arr)
-    return np.clip((arr - np.mean(arr)) / s, -3, 3) if s > 1e-10 else np.zeros_like(arr)
-
-
-# ─────────────────────────────────────────────
-# Auto factor mining: rank all factors by IC
-# ─────────────────────────────────────────────
-
-def mine_factors(
-    symbols: list[str],
-    bars: dict[str, pd.DataFrame],
-    forward_days: int = 5,
-    top_n: int = 12,
-    candidate_factors: list[str] | None = None,
-) -> list[tuple[str, float]]:
-    """Compute cross-sectional IC for all candidate factors.
-
-    For each factor, compute IC = spearman corr(factor_value, forward_return)
-    averaged across all dates in the sample. Return factors ranked by |IC|.
-
-    Returns list of (factor_name, mean_ic) sorted by |mean_ic| descending.
+    Returns (factor_store, stock_filter, stock_scorer).
+    ModelTrainer is not used here — we train directly via sklearn/lgbm
+    because ModelTrainer requires async+MongoDB. Scoring uses FactorStore only.
     """
-    if candidate_factors is None:
-        candidate_factors = list(ALL_FACTORS.keys())
+    from app.research.factor_store import FactorStore
+    from app.selection.filter import StockFilter
+    from app.selection.scorer import StockScorer
 
-    print(f"  Mining {len(candidate_factors)} candidate factors…", flush=True)
+    factor_store  = FactorStore(db=None)   # no MongoDB — in-memory registry
 
-    # Build date index from union bars (use last 252 trading days for IC estimation)
-    all_dates: list[str] = sorted({
-        d for df in bars.values() for d in df["date"].astype(str).tolist()
-    })
-    if len(all_dates) > 252:
-        all_dates = all_dates[-252:]
+    # Register the expanded factor library from config into FactorStore
+    # Only factors listed in config["factors"] are used; FactorStore already
+    # has 10 built-ins. For factors not in FactorStore, they are silently skipped.
+    stock_filter  = StockFilter()
+    stock_scorer  = StockScorer(factor_store=factor_store, model_trainer=None)
 
-    ic_scores: dict[str, list[float]] = {f: [] for f in candidate_factors}
-
-    for date_str in all_dates[:-forward_days:5]:   # sample every 5 days for speed
-        # Compute factor values cross-sectionally
-        fwd_returns: dict[str, float] = {}
-        factor_vals: dict[str, dict[str, float]] = {f: {} for f in candidate_factors}
-
-        for sym in symbols:
-            df = bars.get(sym)
-            if df is None: continue
-            idx = df[df["date"] == date_str].index
-            if len(idx) == 0: continue
-            i = idx[0]
-            if i + forward_days >= len(df): continue
-
-            fwd = float(df.iloc[i + forward_days]["close"] / df.iloc[i]["close"] - 1)
-            fwd_returns[sym] = fwd
-
-            window = df.iloc[max(0, i-59):i+1]
-            for fname in candidate_factors:
-                val = compute_factor(fname, window)
-                if val is not None and not np.isnan(val) and not np.isinf(val):
-                    factor_vals[fname][sym] = val
-
-        if len(fwd_returns) < 10:
-            continue
-
-        for fname in candidate_factors:
-            fv = factor_vals[fname]
-            common = [s for s in fv if s in fwd_returns]
-            if len(common) < 10:
-                continue
-            f_arr = np.array([fv[s] for s in common])
-            r_arr = np.array([fwd_returns[s] for s in common])
-            # Spearman rank correlation
-            from scipy.stats import spearmanr  # type: ignore[import]
-            try:
-                corr, _ = spearmanr(f_arr, r_arr)
-                if not np.isnan(corr):
-                    ic_scores[fname].append(float(corr))
-            except Exception:
-                pass
-
-    # Summarise
-    results: list[tuple[str, float]] = []
-    for fname, ics in ic_scores.items():
-        if len(ics) >= 5:
-            mean_ic = float(np.mean(ics))
-            # Flip sign for negative-direction factors so ranking is consistent
-            direction = ALL_FACTORS.get(fname, 1)
-            results.append((fname, mean_ic * direction))
-
-    results.sort(key=lambda x: abs(x[1]), reverse=True)
-
-    print(f"  Top-5 factors by |IC|:", flush=True)
-    for fname, ic in results[:5]:
-        print(f"    {fname:<30} IC={ic:+.4f}", flush=True)
-
-    return results[:top_n]
+    return factor_store, stock_filter, stock_scorer
 
 
-def select_factors_by_ic(
+def cfg_to_selection_config(cfg: dict[str, Any]) -> Any:
+    """Convert loop config.json → backend SelectionConfig pydantic model."""
+    from app.schemas.selection import (
+        FactorWeight,
+        FilterConfig,
+        ScoreConfig,
+        SelectionConfig,
+    )
+
+    fc = cfg["selection"]["filter"]
+    filter_config = FilterConfig(
+        exclude_st=fc.get("exclude_st", True),
+        exclude_suspended=fc.get("exclude_suspended", True),
+        min_price=fc.get("min_price", 5.0),
+        max_price=fc.get("max_price", 500.0),
+        min_turnover_million=fc.get("min_turnover_million", 3000.0),
+        max_recent_return_5d=fc.get("max_recent_return_5d", 0.25),
+        min_listing_days=fc.get("min_listing_days", 365),
+    )
+
+    factor_weights = [
+        FactorWeight(name=name, weight=float(v["weight"]), direction=int(v["direction"]))
+        for name, v in cfg["factors"].items()
+    ]
+
+    score_config = ScoreConfig(
+        mode="factor",          # no live experiment_id in loop; hybrid handled below
+        factor_weights=factor_weights,
+        hybrid_alpha=cfg["model"].get("hybrid_alpha", 0.5),
+    )
+
+    return SelectionConfig(
+        filter_config=filter_config,
+        score_config=score_config,
+        top_n=cfg["selection"]["top_n"],
+        weight_scheme=cfg["selection"].get("weight_scheme", "equal"),
+    )
+
+
+# ─────────────────────────────────────────────
+# ML training (standalone, no MongoDB)
+# ─────────────────────────────────────────────
+
+def build_train_dataset(
     symbols: list[str],
     bars: dict[str, pd.DataFrame],
-    forward_days: int = 5,
-    top_n: int = 10,
-) -> dict[str, dict[str, float]]:
-    """Mine all factors, return top-N as config-ready factor dict with IC-based weights."""
-    ranked = mine_factors(symbols, bars, forward_days=forward_days, top_n=top_n)
-    result: dict[str, dict[str, float]] = {}
-    for fname, ic in ranked:
-        direction = ALL_FACTORS.get(fname, 1)
-        # Weight proportional to |IC|, normalised to max 3.0
-        abs_ic = abs(ic)
-        weight = round(min(abs_ic * 20, 3.0), 2)   # IC=0.05 → weight=1.0
-        weight = max(weight, 0.3)                    # floor at 0.3
-        result[fname] = {"weight": weight, "direction": direction}
-    return result
-
-
-# ─────────────────────────────────────────────
-# Hard filter
-# ─────────────────────────────────────────────
-
-def hard_filter(universe: list[str], bars: dict[str, pd.DataFrame], cfg: dict) -> list[str]:
-    f = cfg["selection"]["filter"]
-    passed = []
-    for sym in universe:
-        df = bars.get(sym)
-        if df is None or len(df) < 60:
-            continue
-        last = df.iloc[-1]
-        close = float(last["close"])
-        if close < f["min_price"] or close > f["max_price"]:
-            continue
-        if float(last.get("volume", 1)) < 1:
-            continue
-        if "amount" in df.columns:
-            avg_amt = df["amount"].astype(float).tail(20).mean()
-            if avg_amt < f["min_turnover_million"] * 1e4:
-                continue
-        if len(df) >= 6:
-            if close / float(df.iloc[-6]["close"]) - 1 > f["max_recent_return_5d"]:
-                continue
-        passed.append(sym)
-    return passed
-
-
-# ─────────────────────────────────────────────
-# ML training dataset
-# ─────────────────────────────────────────────
-
-def build_dataset(
-    symbols: list[str],
-    bars: dict[str, pd.DataFrame],
+    factor_store: Any,
     factor_names: list[str],
     train_end: str,
     forward_days: int,
 ) -> tuple[pd.DataFrame, pd.Series]:
+    """Build ML feature matrix using FactorStore.compute_batch()."""
     rows = []
     for sym in symbols:
         df = bars.get(sym)
-        if df is None: continue
+        if df is None:
+            continue
         tdf = df[df["date"] <= train_end].reset_index(drop=True)
-        if len(tdf) < 60: continue
+        if len(tdf) < 60:
+            continue
         closes = tdf["close"].astype(float).values
         fwd = pd.Series(closes).shift(-forward_days) / pd.Series(closes) - 1
+
         for i in range(30, len(tdf) - forward_days):
-            w = tdf.iloc[max(0, i-59):i+1]
-            fv = {n: compute_factor(n, w) for n in factor_names}
-            if sum(v is not None for v in fv.values()) < max(3, len(factor_names)//2):
+            window = tdf.iloc[max(0, i - 59):i + 1]
+            try:
+                feat = factor_store.compute_batch(factor_names, window)
+                last_row = feat.iloc[-1]
+                if last_row.isna().sum() > len(factor_names) // 2:
+                    continue
+            except Exception:
                 continue
             lbl = fwd.iloc[i]
-            if pd.isna(lbl): continue
-            row = {"symbol": sym, "label": float(lbl)}
-            row.update({n: (v if v is not None else 0.0) for n, v in fv.items()})
+            if pd.isna(lbl):
+                continue
+            row: dict[str, Any] = {"symbol": sym, "label": float(lbl)}
+            row.update(last_row.fillna(0).to_dict())
             rows.append(row)
+
     if not rows:
         return pd.DataFrame(), pd.Series(dtype=float)
+
     data = pd.DataFrame(rows)
     feat_cols = [c for c in data.columns if c not in ("symbol", "label")]
     return data[feat_cols].fillna(0), data["label"]
 
 
-def train_model(X: pd.DataFrame, y: pd.Series, cfg: dict):
+def train_model(X: pd.DataFrame, y: pd.Series, cfg: dict[str, Any]) -> Any:
+    """Train regressor. Tries lgbm → xgboost → sklearn GBR."""
     hp = cfg["model"]["hyperparams"]
     mtype = cfg["model"]["type"]
     split = int(len(X) * 0.8)
     Xtr, Xv = X.iloc[:split], X.iloc[split:]
-    ytr, yv = y.iloc[:split], y.iloc[split:]
+    ytr, yv  = y.iloc[:split], y.iloc[split:]
+
     if mtype == "lightgbm":
         try:
             import lightgbm as lgb  # type: ignore[import]
             m = lgb.LGBMRegressor(verbose=-1, **hp)
             m.fit(Xtr.values, ytr.values,
                   eval_set=[(Xv.values, yv.values)],
-                  callbacks=[lgb.early_stopping(20, verbose=False), lgb.log_evaluation(-1)])
+                  callbacks=[lgb.early_stopping(20, verbose=False),
+                              lgb.log_evaluation(-1)])
             return m
         except (ImportError, OSError) as e:
             print(f"  lightgbm unavailable ({e.__class__.__name__}), trying xgboost…")
+
     if mtype in ("xgboost", "lightgbm"):
         try:
             import xgboost as xgb  # type: ignore[import]
-            m = xgb.XGBRegressor(verbosity=0, **{k: v for k, v in hp.items()
-                                                  if k in ("n_estimators","learning_rate","max_depth","colsample_bytree","subsample")})
-            m.fit(Xtr.values, ytr.values, eval_set=[(Xv.values, yv.values)], verbose=False)
+            m = xgb.XGBRegressor(verbosity=0, **{
+                k: v for k, v in hp.items()
+                if k in ("n_estimators", "learning_rate", "max_depth",
+                         "colsample_bytree", "subsample")
+            })
+            m.fit(Xtr.values, ytr.values,
+                  eval_set=[(Xv.values, yv.values)], verbose=False)
             return m
         except (ImportError, OSError, Exception) as e:
-            if "libxgboost" in str(e) or "libomp" in str(e) or "XGBoostError" in type(e).__name__:
+            if any(x in str(e) for x in ("libxgboost", "libomp", "XGBoostError")):
                 print(f"  xgboost unavailable ({e.__class__.__name__}), using sklearn GBR…")
             else:
                 raise
+
     from sklearn.ensemble import GradientBoostingRegressor  # type: ignore[import]
-    m = GradientBoostingRegressor(n_estimators=min(hp.get("n_estimators",100),100),
-                                   max_depth=hp.get("max_depth",4), learning_rate=hp.get("learning_rate",0.05))
+    m = GradientBoostingRegressor(
+        n_estimators=min(hp.get("n_estimators", 100), 100),
+        max_depth=hp.get("max_depth", 4),
+        learning_rate=hp.get("learning_rate", 0.05),
+    )
     m.fit(Xtr.values, ytr.values)
     return m
 
 
-# ─────────────────────────────────────────────
-# Hybrid scoring
-# ─────────────────────────────────────────────
-
-def hybrid_score(
+def add_ml_scores_to_scorer(
+    scorer: Any,
+    model: Any,
+    feature_names: list[str],
     symbols: list[str],
     bars: dict[str, pd.DataFrame],
-    factor_cfg: dict,
-    model,
-    feature_names: list[str],
+    factor_store: Any,
     alpha: float,
 ) -> dict[str, float]:
-    fmat: dict[str, dict[str, float]] = {}
+    """Compute hybrid scores manually: factor_store z-scores + ML predictions.
+
+    We bypass StockScorer._ml_score (which needs async+experiment_id) and
+    do the ML inference here directly, then blend.
+    """
+    from app.schemas.selection import FactorWeight, ScoreConfig
+
+    # Factor scores via StockScorer (pure factor mode)
+    from app.schemas.selection import FactorWeight as FW
+
+    factor_cfg = ScoreConfig(mode="factor")  # uses all registered factors
+    f_scores = scorer.score(symbols, bars, factor_cfg)
+
+    if model is None or alpha == 0.0:
+        return f_scores
+
+    # ML predictions
     ml_raw: dict[str, float] = {}
     for sym in symbols:
         df = bars.get(sym)
-        if df is None or len(df) < 30: continue
-        fv = {n: compute_factor(n, df) for n in factor_cfg}
-        if sum(v is not None for v in fv.values()) < 3: continue
-        fmat[sym] = {n: (v or 0.0) for n, v in fv.items()}
-        if model is not None:
-            vec = np.array([fmat[sym].get(n, 0.0) for n in feature_names]).reshape(1, -1)
-            try:
-                ml_raw[sym] = float(model.predict(vec)[0])
-            except Exception:
-                ml_raw[sym] = 0.0
+        if df is None or len(df) < 30:
+            continue
+        try:
+            feat = factor_store.compute_batch(feature_names, df)
+            last_row = feat.iloc[-1].fillna(0).values.reshape(1, -1)
+            ml_raw[sym] = float(model.predict(last_row)[0])
+        except Exception:
+            ml_raw[sym] = 0.0
 
-    if not fmat:
-        return {}
-
-    valid = list(fmat.keys())
-
-    # factor z-score
-    fscore = np.zeros(len(valid))
-    for fname, fcfg in factor_cfg.items():
-        vals = np.array([fmat[s].get(fname, np.nan) for s in valid])
-        mask = ~np.isnan(vals)
-        if mask.sum() < 5: continue
-        z = np.zeros(len(valid))
-        z[mask] = zscore(vals[mask]) * fcfg["direction"]
-        fscore += fcfg["weight"] * z
-    fscore = zscore(fscore)
-
-    # ml z-score
+    # Z-normalise ML scores
     if ml_raw:
-        mvals = np.array([ml_raw.get(s, 0.0) for s in valid])
-        mscore = zscore(mvals)
+        vals = np.array(list(ml_raw.values()))
+        mu, sigma = float(np.mean(vals)), float(np.std(vals))
+        ml_z = {
+            s: float(np.clip((v - mu) / sigma if sigma > 1e-10 else 0.0, -3, 3))
+            for s, v in ml_raw.items()
+        }
     else:
-        mscore = np.zeros(len(valid))
+        ml_z = {s: 0.0 for s in symbols}
 
-    hybrid = alpha * mscore + (1 - alpha) * fscore
-    return {sym: float(hybrid[i]) for i, sym in enumerate(valid)}
+    # Blend
+    hybrid: dict[str, float] = {}
+    for sym in symbols:
+        f = f_scores.get(sym, 0.0)
+        m = ml_z.get(sym, 0.0)
+        hybrid[sym] = float(np.clip(alpha * m + (1 - alpha) * f, -3, 3))
+    return hybrid
 
 
 # ─────────────────────────────────────────────
-# Monthly-rebalance backtest
+# Auto factor mining: rank factors by IC via FactorStore
+# ─────────────────────────────────────────────
+
+def mine_factors_by_ic(
+    symbols: list[str],
+    bars: dict[str, pd.DataFrame],
+    factor_store: Any,
+    forward_days: int = 5,
+    top_n: int = 12,
+) -> dict[str, dict[str, Any]]:
+    """Score all FactorStore factors by cross-sectional IC, return top-N config dict."""
+    from scipy.stats import spearmanr  # type: ignore[import]
+
+    all_factor_names = [f["name"] for f in factor_store.list_factors()]
+    print(f"  Mining IC for {len(all_factor_names)} factors…", flush=True)
+
+    # Sample at most 50 symbols and last 252 days for speed
+    sample_syms = symbols[:50]
+    all_dates: list[str] = sorted({
+        d for sym in sample_syms
+        for d in (bars.get(sym, pd.DataFrame())["date"].astype(str).tolist() or [])
+    })
+    if len(all_dates) > 252:
+        all_dates = all_dates[-252:]
+
+    ic_scores: dict[str, list[float]] = {f: [] for f in all_factor_names}
+
+    for date_str in all_dates[:-forward_days:5]:  # sample every 5th day
+        fwd_ret: dict[str, float] = {}
+        factor_vals: dict[str, dict[str, float]] = {f: {} for f in all_factor_names}
+
+        for sym in sample_syms:
+            df = bars.get(sym)
+            if df is None:
+                continue
+            idx = df.index[df["date"] == date_str].tolist()
+            if not idx:
+                continue
+            i = idx[0]
+            if i + forward_days >= len(df):
+                continue
+            fwd_ret[sym] = float(df.iloc[i + forward_days]["close"] / df.iloc[i]["close"] - 1)
+            window = df.iloc[max(0, i - 59):i + 1]
+            for fname in all_factor_names:
+                try:
+                    series = factor_store.compute(fname, window)
+                    valid = series.dropna()
+                    if not valid.empty:
+                        v = float(valid.iloc[-1])
+                        if np.isfinite(v):
+                            factor_vals[fname][sym] = v
+                except Exception:
+                    pass
+
+        if len(fwd_ret) < 10:
+            continue
+
+        for fname in all_factor_names:
+            fv = factor_vals[fname]
+            common = [s for s in fv if s in fwd_ret]
+            if len(common) < 10:
+                continue
+            try:
+                corr, _ = spearmanr(
+                    [fv[s] for s in common],
+                    [fwd_ret[s] for s in common],
+                )
+                if np.isfinite(corr):
+                    ic_scores[fname].append(float(corr))
+            except Exception:
+                pass
+
+    # Rank by |mean IC|
+    ranked: list[tuple[str, float]] = []
+    for fname, ics in ic_scores.items():
+        if len(ics) >= 5:
+            mean_ic = float(np.mean(ics))
+            ranked.append((fname, mean_ic))
+
+    ranked.sort(key=lambda x: abs(x[1]), reverse=True)
+
+    print("  Top-5 factors by |IC|:", flush=True)
+    for fname, ic in ranked[:5]:
+        print(f"    {fname:<30} IC={ic:+.4f}", flush=True)
+
+    # Build config-compatible factor dict
+    result: dict[str, dict[str, Any]] = {}
+    for fname, ic in ranked[:top_n]:
+        # direction: positive IC → direction=+1, negative IC → direction=-1
+        direction = 1 if ic >= 0 else -1
+        # weight proportional to |IC|, clamped to [0.3, 3.0]
+        weight = round(min(max(abs(ic) * 20, 0.3), 3.0), 2)
+        result[fname] = {"weight": weight, "direction": direction}
+
+    return result
+
+
+# ─────────────────────────────────────────────
+# Backtest using backend BacktestEngine (T+1 correct)
 # ─────────────────────────────────────────────
 
 def run_backtest(
     bars: dict[str, pd.DataFrame],
-    factor_cfg: dict,
-    model,
-    feature_names: list[str],
-    alpha: float,
-    top_n: int,
-    cfg: dict,
-) -> dict:
-    """Simulate monthly rebalance: each month select top-N, hold equal weight."""
+    monthly_selections: list[tuple[str, list[str]]],  # [(date_str, [syms])]
+    cfg: dict[str, Any],
+) -> dict[str, Any]:
+    """Monthly-rebalance backtest using backend BacktestEngine.
+
+    Instead of running BacktestEngine's strategy-based loop, we inject
+    pre-computed monthly selections by wrapping them in a thin strategy.
+    """
+    from app.backtest.engine import BacktestConfig, BacktestEngine
+    from app.strategy.base import BaseStrategy, Signal
+
     bc = cfg["backtest"]
-    start, end = bc["start_date"], bc["end_date"]
-    capital = float(bc["initial_capital"])
-    commission = float(bc["commission_rate"])
-    slippage   = float(bc["slippage"])
+    top_n = cfg["selection"]["top_n"]
 
-    # Build date index from union of all bars
-    all_dates: list[str] = sorted({
-        d for df in bars.values()
-        for d in df["date"].astype(str).tolist()
-        if start <= d <= end
-    })
-    if not all_dates:
+    # Build a lookup: date → selected symbols
+    selection_map: dict[str, list[str]] = dict(monthly_selections)
+
+    class SelectionStrategy(BaseStrategy):
+        """Thin wrapper that replays pre-computed monthly selections."""
+
+        def __init__(self) -> None:
+            self._current: list[str] = []
+            self._held: set[str] = set()
+            self._last_rebalance: str = ""
+
+        @property
+        def name(self) -> str:
+            return "_selection_strategy"
+
+        def get_params(self) -> dict[str, Any]:
+            return {}
+
+        def on_bar(self, context: Any, bar: Any) -> Signal | None:
+            sym  = bar["symbol"] if isinstance(bar, dict) else getattr(bar, "symbol", "")
+            date_str = bar["date"]  if isinstance(bar, dict) else getattr(bar, "date", "")
+
+            # Check if today is a rebalance day
+            new_sel = selection_map.get(date_str)
+            if new_sel is not None and date_str != self._last_rebalance:
+                self._current = new_sel
+                self._last_rebalance = date_str
+
+            if not self._current:
+                return None
+
+            in_selection  = sym in self._current
+            currently_held = sym in (context.positions if hasattr(context, "positions") else {})
+
+            weight = 1.0 / max(len(self._current), 1)
+
+            if in_selection and not currently_held:
+                return Signal(symbol=sym, side="buy", weight=weight)
+            if not in_selection and currently_held:
+                return Signal(symbol=sym, side="sell", weight=weight)
+            return None
+
+    # Collect all symbols that ever appear in selections
+    all_selected = sorted({sym for _, syms in monthly_selections for sym in syms})
+    # Only keep bars that are in our selection universe to speed up engine
+    subset_bars = {s: bars[s] for s in all_selected if s in bars}
+
+    if not subset_bars:
         return {}
 
-    # Monthly rebalance dates: first trading day of each month
-    rebalance_dates: set[str] = set()
-    prev_month = ""
-    for d in all_dates:
-        m = d[:7]
-        if m != prev_month:
-            rebalance_dates.add(d)
-            prev_month = m
+    config = BacktestConfig(
+        strategy_name="_selection_strategy",
+        strategy_params={},
+        universe=list(subset_bars.keys()),
+        start_date=bc["start_date"],
+        end_date=bc["end_date"],
+        initial_capital=float(bc["initial_capital"]),
+        commission_rate=float(bc["commission_rate"]),
+        slippage=float(bc["slippage"]),
+    )
 
-    # Index bars by symbol/date → both close (for valuation) and open (for T+1 execution)
-    close_idx: dict[str, dict[str, float]] = {}
-    open_idx:  dict[str, dict[str, float]] = {}
-    for sym, df in bars.items():
-        close_idx[sym] = dict(zip(df["date"].astype(str), df["close"].astype(float)))
-        open_idx[sym]  = dict(zip(df["date"].astype(str), df["open"].astype(float)))
+    # Register our ephemeral strategy into the registry
+    from app.strategy.registry import StrategyRegistry
+    registry = StrategyRegistry()
+    try:
+        registry.register(SelectionStrategy, strategy_id="_selection_strategy")
+    except Exception:
+        pass  # already registered
 
-    portfolio_value = capital
-    cash = capital
-    positions: dict[str, float] = {}  # sym -> shares
-    pos_cost:  dict[str, float] = {}  # sym -> cost per share
+    engine = BacktestEngine(subset_bars)
+    result = engine.run(config)
 
-    daily_values: list[dict] = []
-    trades: list[dict] = []
-    current_selection: list[str] = []
-
-    # T+1 deferred queues: (sym, shares_or_alloc, signal_date)
-    deferred_sells: list[tuple[str, float]] = []   # (sym, shares)
-    deferred_buys:  list[tuple[str, float]] = []   # (sym, alloc_cash)
-
-    for date_str in all_dates:
-
-        # ── Execute T+1 deferred orders from previous session ──────────────
-        # 用今日开盘价成交昨日信号
-        for sym, shares in deferred_sells:
-            if positions.get(sym, 0) <= 0:
-                continue
-            exec_px = open_idx.get(sym, {}).get(date_str) or close_idx.get(sym, {}).get(date_str, 0)
-            if exec_px <= 0:
-                continue
-            exec_px *= (1 - slippage)
-            proceeds = shares * exec_px * (1 - commission)
-            pnl = proceeds - pos_cost.get(sym, exec_px) * shares
-            cash += proceeds
-            trades.append({"date": date_str, "symbol": sym, "side": "sell",
-                           "shares": shares, "price": exec_px, "pnl": pnl})
-            del positions[sym]
-            pos_cost.pop(sym, None)
-
-        # 先卖再买（卖出释放资金后才知道可用资金）
-        new_buys_cash = cash * 0.95
-        n_buys = len(deferred_buys)
-        if n_buys > 0:
-            alloc_per = new_buys_cash / n_buys
-        for sym, _ in deferred_buys:
-            if sym in positions:
-                continue
-            exec_px = open_idx.get(sym, {}).get(date_str) or close_idx.get(sym, {}).get(date_str, 0)
-            if exec_px <= 0:
-                continue
-            exec_px *= (1 + slippage)
-            shares = (alloc_per // (exec_px * 100)) * 100
-            if shares <= 0:
-                continue
-            cost = shares * exec_px * (1 + commission)
-            if cost > cash:
-                continue
-            cash -= cost
-            positions[sym] = shares
-            pos_cost[sym] = exec_px
-            trades.append({"date": date_str, "symbol": sym, "side": "buy",
-                           "shares": shares, "price": exec_px, "pnl": 0.0})
-
-        deferred_sells = []
-        deferred_buys  = []
-
-        # ── Generate today's signals (T日收盘后产生，T+1执行）──────────────
-        if date_str in rebalance_dates:
-            avail = [s for s in close_idx if date_str in close_idx[s]]
-            filt  = hard_filter(avail, bars, cfg)
-            sub_bars = {
-                s: bars[s][bars[s]["date"] <= date_str].reset_index(drop=True)
-                for s in filt if s in bars
-            }
-            scores = hybrid_score(filt, sub_bars, factor_cfg, model, feature_names, alpha)
-            ranked = sorted(scores.items(), key=lambda x: x[1], reverse=True)
-            new_sel = [s for s, _ in ranked[:top_n]]
-
-            # Queue sells: positions not in new selection
-            for sym in list(positions):
-                if sym not in new_sel:
-                    deferred_sells.append((sym, positions[sym]))
-
-            # Queue buys: new symbols not currently held
-            for sym in new_sel:
-                if sym not in positions:
-                    deferred_buys.append((sym, 0.0))   # alloc calculated at execution
-
-            current_selection = new_sel
-
-        # ── Daily portfolio valuation (use today's close) ──────────────────
-        val = cash
-        for sym, shares in positions.items():
-            px = close_idx.get(sym, {}).get(date_str)
-            if px:
-                val += shares * px
-        daily_values.append({"date": date_str, "value": round(val, 2)})
-
-    if not daily_values:
-        return {}
-
-    # Add return_pct
-    iv = daily_values[0]["value"]
-    for dv in daily_values:
-        dv["return_pct"] = round((dv["value"] / iv - 1) * 100, 4)
+    if result.daily_values:
+        iv = result.daily_values[0]["value"]
+        for dv in result.daily_values:
+            dv["return_pct"] = round((dv["value"] / iv - 1) * 100, 4)
 
     from app.backtest.metrics import compute_metrics
-    metrics = compute_metrics(daily_values, trades)
-    metrics["total_trades"] = len(trades)
-    metrics["final_selection"] = current_selection
-    metrics["daily_values"] = daily_values[-5:]   # last 5 for log
+    metrics = compute_metrics(result.daily_values, result.trades)
+    metrics["total_trades"] = len(result.trades)
+    metrics["final_selection"] = list(result.final_positions.keys())
     return metrics
 
 
 # ─────────────────────────────────────────────
-# Objective score
+# Objective & constraints
 # ─────────────────────────────────────────────
 
-def objective(metrics: dict, cfg: dict) -> float:
-    """Single scalar from metrics. Higher = better."""
+def objective(metrics: dict[str, Any], cfg: dict[str, Any]) -> float:
     if not metrics:
         return -999.0
     formula = cfg["objective"]["score_formula"]
-    sharpe         = metrics.get("sharpe_ratio", 0.0)
-    annualized_return = metrics.get("annualized_return", 0.0)
-    max_drawdown   = metrics.get("max_drawdown", -1.0)
-    # eval in restricted namespace
     try:
-        score = float(eval(formula, {"__builtins__": {}}, {   # noqa: S307
-            "sharpe_ratio": sharpe,
-            "annualized_return": annualized_return,
-            "max_drawdown": max_drawdown,
+        score = float(eval(formula, {"__builtins__": {}}, {  # noqa: S307
+            "sharpe_ratio":       metrics.get("sharpe_ratio", 0.0),
+            "annualized_return":  metrics.get("annualized_return", 0.0),
+            "max_drawdown":       metrics.get("max_drawdown", -1.0),
             "abs": abs,
         }))
-    except Exception as e:
-        print(f"  WARNING: objective formula eval failed ({e}), using sharpe")
-        score = sharpe
+    except Exception:
+        score = metrics.get("sharpe_ratio", 0.0)
     return score
 
 
-def check_constraints(metrics: dict, cfg: dict) -> tuple[bool, str]:
-    c = cfg["objective"]["constraints"]
+def check_constraints(metrics: dict[str, Any], cfg: dict[str, Any]) -> tuple[bool, str]:
+    c   = cfg["objective"]["constraints"]
     mdd = metrics.get("max_drawdown", -1.0)
     ann = metrics.get("annualized_return", 0.0)
     if mdd < c["max_drawdown_floor"]:
@@ -822,10 +597,10 @@ def check_constraints(metrics: dict, cfg: dict) -> tuple[bool, str]:
 
 
 # ─────────────────────────────────────────────
-# History helpers
+# History + loop_log.md
 # ─────────────────────────────────────────────
 
-def load_history() -> list[dict]:
+def load_history() -> list[dict[str, Any]]:
     if not HISTORY_FILE.exists():
         return []
     records = []
@@ -840,30 +615,26 @@ def load_history() -> list[dict]:
     return records
 
 
-def best_score_so_far(history: list[dict]) -> float:
+def best_score_so_far(history: list[dict[str, Any]]) -> float:
     if not history:
         return -999.0
     return max(r.get("objective_score", -999.0) for r in history)
 
 
-def append_history(record: dict) -> None:
+def append_history(record: dict[str, Any]) -> None:
     with open(HISTORY_FILE, "a") as f:
         f.write(json.dumps(record, ensure_ascii=False) + "\n")
     _update_loop_log(record)
 
 
-LOG_FILE = SCRIPTS_DIR / "loop_log.md"
-
-
-def _update_loop_log(record: dict) -> None:
-    """Append a human-readable row to loop_log.md so Claude never loses context."""
+def _update_loop_log(record: dict[str, Any]) -> None:
     history = load_history()
     best = max((r.get("objective_score", -999) for r in history), default=-999)
     best_run = next(
         (r for r in reversed(history) if r.get("objective_score", -999) == best), {}
     )
 
-    m = record["metrics"]
+    m  = record["metrics"]
     cs = record["config_snapshot"]
     decision = "✅ COMMIT" if record["improved"] and record["constraints_passed"] else "❌ REVERT"
 
@@ -893,7 +664,6 @@ def _update_loop_log(record: dict) -> None:
         with open(LOG_FILE, "w") as f:
             f.write(header)
 
-    # Update "best so far" section
     content = LOG_FILE.read_text()
     best_block = (
         "## What works best so far\n\n"
@@ -908,15 +678,12 @@ def _update_loop_log(record: dict) -> None:
         f"top_n={best_run.get('config_snapshot', {}).get('top_n','?')}\n"
         f"- **factors**: {json.dumps(best_run.get('config_snapshot', {}).get('factors', {}), ensure_ascii=False)}\n\n"
     )
-    # Replace section
-    import re
     new_content = re.sub(
         r"## What works best so far\n\n.*?(?=## All runs)",
         best_block,
         content,
         flags=re.DOTALL,
     )
-    # Append new row before end
     new_content += row
     LOG_FILE.write_text(new_content)
 
@@ -927,73 +694,123 @@ def _update_loop_log(record: dict) -> None:
 
 def main() -> int:
     t0 = time.time()
-    cfg = load_config()
+    cfg    = load_config()
     run_id = datetime.utcnow().strftime("%Y%m%dT%H%M%SZ")
 
     print(f"\n{'='*60}")
     print(f"  AlphaForge Loop Runner  [{run_id}]")
-    print(f"  Model: {cfg['model']['type']}  alpha={cfg['model']['hybrid_alpha']}")
-    print(f"  Factors: {list(cfg['factors'].keys())}")
+    print(f"  Backend modules: FactorStore · StockFilter · StockScorer")
+    print(f"                   StockSelector · BacktestEngine (T+1)")
+    print(f"  Model: {cfg['model']['type']}  α={cfg['model']['hybrid_alpha']}")
+    print(f"  Factors ({len(cfg['factors'])}): {list(cfg['factors'].keys())}")
     print(f"  Backtest: {cfg['backtest']['start_date']} ~ {cfg['backtest']['end_date']}")
     print(f"{'='*60}\n")
 
-    # ── 1. Universe & data ──
+    # ── 1. Universe & data ──────────────────────────────────────────────
     print("► Step 1: Universe & market data")
-    universe = get_universe(cfg)
+    universe  = get_universe(cfg)
     data_start = cfg["data"]["start_date"]
     data_end   = date.today().strftime("%Y-%m-%d")
     bars = fetch_all(universe, data_start, data_end)
-
     if len(bars) < 10:
         print("ERROR: insufficient data")
         return 2
 
-    # ── 2. Filter ──
-    print("\n► Step 2: Hard filter")
-    filtered = hard_filter(list(bars.keys()), bars, cfg)
-    print(f"  {len(bars)} → {len(filtered)} passed")
+    # ── 2. Bootstrap backend components ─────────────────────────────────
+    print("\n► Step 2: Bootstrap backend components")
+    factor_store, stock_filter, stock_scorer = build_backend_components(cfg)
+    selection_config = cfg_to_selection_config(cfg)
+    from app.selection.selector import StockSelector
+    selector = StockSelector(filter_=stock_filter, scorer=stock_scorer)
+    print(f"  FactorStore built-ins: {len(factor_store.list_factors())} factors")
 
-    # ── 2.5 Auto factor mining (if enabled in config) ──
+    # ── 2.5 Auto factor mining (optional) ───────────────────────────────
     train_end    = _months_ago(cfg["data"]["train_months_lag"])
     forward_days = cfg["data"]["forward_days"]
     auto_mine    = cfg.get("auto_factor_mining", {}).get("enabled", False)
     top_factors  = cfg.get("auto_factor_mining", {}).get("top_n", 12)
 
     if auto_mine:
-        print(f"\n► Step 2.5: Auto factor mining (top {top_factors} by IC)")
-        mined = select_factors_by_ic(filtered[:50], bars, forward_days=forward_days, top_n=top_factors)
+        print(f"\n► Step 2.5: Auto factor mining (top {top_factors} by IC) via FactorStore")
+        filtered_for_mining = stock_filter.filter(
+            list(bars.keys()), bars, selection_config.filter_config
+        )
+        mined = mine_factors_by_ic(
+            filtered_for_mining, bars, factor_store,
+            forward_days=forward_days, top_n=top_factors,
+        )
         if mined:
-            # Override config factors with mined factors
             cfg["factors"] = mined
-            print(f"  Selected {len(mined)} factors: {list(mined.keys())}")
-        else:
-            print("  Mining failed, using config factors")
+            selection_config = cfg_to_selection_config(cfg)
+            print(f"  Selected {len(mined)} factors by IC")
 
     factor_names = list(cfg["factors"].keys())
 
-    # ── 3. Train ──
-    print("\n► Step 3: Train ML model")
+    # ── 3. Train ML model ───────────────────────────────────────────────
+    print("\n► Step 3: Train ML model (FactorStore features)")
     print(f"  Training data: {data_start} ~ {train_end}  fwd={forward_days}d")
 
-    X, y = build_dataset(filtered, bars, factor_names, train_end, forward_days)
-    model = feature_names = None
+    filtered_syms = stock_filter.filter(list(bars.keys()), bars, selection_config.filter_config)
+    X, y = build_train_dataset(
+        filtered_syms, bars, factor_store, factor_names, train_end, forward_days
+    )
+    model = None
     if not X.empty:
         print(f"  Samples: {len(X):,}  Features: {X.shape[1]}")
         model = train_model(X, y, cfg)
-        feature_names = list(X.columns)
         print("  Training complete")
     else:
-        print("  WARNING: empty dataset, factor-only mode")
-        feature_names = factor_names
+        print("  WARNING: empty dataset, factor-only scoring")
 
-    # ── 4. Backtest ──
-    print("\n► Step 4: Monthly-rebalance backtest")
-    metrics = run_backtest(
-        bars, cfg["factors"], model, feature_names or [],
-        cfg["model"]["hybrid_alpha"],
-        cfg["selection"]["top_n"],
-        cfg,
-    )
+    # ── 4. Pre-compute monthly selections ───────────────────────────────
+    print("\n► Step 4: Pre-compute monthly selections via StockSelector")
+
+    # Build sorted date list in backtest window
+    bc_start, bc_end = cfg["backtest"]["start_date"], cfg["backtest"]["end_date"]
+    all_dates: list[str] = sorted({
+        d for df in bars.values()
+        for d in df["date"].astype(str).tolist()
+        if bc_start <= d <= bc_end
+    })
+
+    # Monthly rebalance = first trading day of each month
+    rebalance_dates: set[str] = set()
+    prev_month = ""
+    for d in all_dates:
+        m = d[:7]
+        if m != prev_month:
+            rebalance_dates.add(d)
+            prev_month = m
+
+    monthly_selections: list[tuple[str, list[str]]] = []
+    alpha = cfg["model"]["hybrid_alpha"]
+
+    for date_str in sorted(rebalance_dates):
+        # Only use data up to this date (no lookahead)
+        sub_bars = {
+            s: bars[s][bars[s]["date"] <= date_str].reset_index(drop=True)
+            for s in bars
+        }
+        # Hybrid score using factor_store + model
+        avail = [s for s in sub_bars if len(sub_bars[s]) >= 30]
+        scores = add_ml_scores_to_scorer(
+            stock_scorer, model, factor_names, avail, sub_bars, factor_store, alpha
+        )
+        # Apply hard filter
+        filtered = stock_filter.filter(avail, sub_bars, selection_config.filter_config)
+        ranked = sorted(
+            [(s, scores.get(s, 0.0)) for s in filtered],
+            key=lambda x: x[1], reverse=True,
+        )
+        top_syms = [s for s, _ in ranked[:cfg["selection"]["top_n"]]]
+        if top_syms:
+            monthly_selections.append((date_str, top_syms))
+
+    print(f"  {len(monthly_selections)} rebalance dates computed")
+
+    # ── 5. Backtest via BacktestEngine ──────────────────────────────────
+    print("\n► Step 5: Backtest via BacktestEngine (T+1)")
+    metrics = run_backtest(bars, monthly_selections, cfg)
 
     if not metrics:
         print("ERROR: backtest produced no results")
@@ -1001,15 +818,15 @@ def main() -> int:
 
     elapsed = round(time.time() - t0, 1)
 
-    # ── 5. Evaluate ──
+    # ── 6. Evaluate ─────────────────────────────────────────────────────
     score = objective(metrics, cfg)
     passed, reason = check_constraints(metrics, cfg)
-    history = load_history()
-    best    = best_score_so_far(history)
+    history  = load_history()
+    best     = best_score_so_far(history)
     improved = score > best
 
-    ann  = metrics.get("annualized_return", 0)
-    mdd  = metrics.get("max_drawdown", 0)
+    ann    = metrics.get("annualized_return", 0)
+    mdd    = metrics.get("max_drawdown", 0)
     sharpe = metrics.get("sharpe_ratio", 0)
     trades = metrics.get("total_trades", 0)
 
@@ -1024,18 +841,17 @@ def main() -> int:
     print(f"  Total Trades      : {trades}  |  Elapsed: {elapsed}s")
     print(f"{'='*60}\n")
 
-    # ── 6. Write history ──
-    record = {
+    record: dict[str, Any] = {
         "run_id": run_id,
         "timestamp": datetime.utcnow().isoformat(),
         "config_snapshot": {
-            "model_type":    cfg["model"]["type"],
-            "hybrid_alpha":  cfg["model"]["hybrid_alpha"],
-            "hyperparams":   cfg["model"]["hyperparams"],
-            "factors":       {k: v for k, v in cfg["factors"].items()},
-            "top_n":         cfg["selection"]["top_n"],
-            "forward_days":  cfg["data"]["forward_days"],
-            "backtest":      cfg["backtest"],
+            "model_type":   cfg["model"]["type"],
+            "hybrid_alpha": cfg["model"]["hybrid_alpha"],
+            "hyperparams":  cfg["model"]["hyperparams"],
+            "factors":      {k: v for k, v in cfg["factors"].items()},
+            "top_n":        cfg["selection"]["top_n"],
+            "forward_days": cfg["data"]["forward_days"],
+            "backtest":     cfg["backtest"],
         },
         "metrics": {
             "annualized_return": ann,
@@ -1045,16 +861,15 @@ def main() -> int:
             "win_rate":          metrics.get("win_rate", 0),
             "calmar_ratio":      metrics.get("calmar_ratio", 0),
         },
-        "objective_score": score,
+        "objective_score":    score,
         "constraints_passed": passed,
         "constraints_reason": reason,
-        "improved": improved,
-        "elapsed_seconds": elapsed,
-        "final_selection": metrics.get("final_selection", []),
+        "improved":           improved,
+        "elapsed_seconds":    elapsed,
+        "final_selection":    metrics.get("final_selection", []),
     }
     append_history(record)
 
-    # Exit code: 0 = improved (Claude should git commit), 1 = not improved (Claude should revert config)
     return 0 if (improved and passed) else 1
 
 
