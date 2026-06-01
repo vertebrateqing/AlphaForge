@@ -45,8 +45,9 @@ class EvolutionTask:
     direction_id: str
     round_idx:   int
     parent_ids:  list[str]          = field(default_factory=list)
-    guidance:    dict[str, str]     = field(default_factory=dict)
+    guidance:    dict[str, Any]     = field(default_factory=dict)
     # guidance contains: hypothesis, reasoning, observation (from mutation/crossover LLM)
+    # and history: list of prior trajectory dicts for HypothesisGenerator
 
 
 class EvolutionController:
@@ -133,12 +134,24 @@ class EvolutionController:
         for i in range(self.config.num_directions):
             dir_id = str(i)
             if dir_id not in self._completed_directions:
+                history = [
+                    {
+                        "hypothesis":   t.hypothesis,
+                        "factor_names": [f.name for f in t.factors],
+                        "rank_ic":      t.metrics.rank_ic,
+                        "ic_ir":        t.metrics.ic_ir,
+                        "feedback":     t.feedback,
+                        "phase":        t.phase.value,
+                        "round_idx":    t.round_idx,
+                    }
+                    for t in self.pool.by_direction(dir_id)
+                ]
                 return EvolutionTask(
                     task_id      = str(uuid.uuid4())[:8],
                     phase        = RoundPhase.ORIGINAL,
                     direction_id = dir_id,
                     round_idx    = 0,
-                    guidance     = {},   # no guidance for initial; runner uses research_hint
+                    guidance     = {"history": history},
                 )
         return None
 
@@ -156,12 +169,25 @@ class EvolutionController:
             parent = self.pool.select_mutation_parent(dir_id)
             if parent is None:
                 continue
+            history = [
+                {
+                    "hypothesis":   t.hypothesis,
+                    "factor_names": [f.name for f in t.factors],
+                    "rank_ic":      t.metrics.rank_ic,
+                    "ic_ir":        t.metrics.ic_ir,
+                    "feedback":     t.feedback,
+                    "phase":        t.phase.value,
+                    "round_idx":    t.round_idx,
+                }
+                for t in self.pool.by_direction(dir_id)
+            ]
             return EvolutionTask(
                 task_id      = str(uuid.uuid4())[:8],
                 phase        = RoundPhase.MUTATION,
                 direction_id = dir_id,
                 round_idx    = self._current_round,
                 parent_ids   = [parent.trajectory_id],
+                guidance     = {"history": history},
             )
         return None
 

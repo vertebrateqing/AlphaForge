@@ -32,6 +32,8 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
+from app.alpha_research.preprocessor import FeaturePipeline
+from app.alpha_research.topk_dropout import TopkDropoutConfig, TopkDropoutSelector
 from app.alpha_research.trajectory import BacktestMetrics, FactorSpec, StrategyTrajectory
 from app.backtest.engine import BacktestConfig, BacktestEngine
 from app.backtest.metrics import compute_metrics, fetch_benchmark_returns
@@ -73,6 +75,9 @@ class PipelineConfig:
     slippage:        float = 0.001
     top_n:           int   = 10
     benchmark:       str   = "sh000300"
+
+    # TopkDropout: max positions dropped per rebalance (turnover control)
+    n_drop: int = 3
 
     # Whether to merge LLM factors with existing FactorStore built-ins
     merge_with_builtins: bool = True
@@ -373,7 +378,13 @@ class AlphaResearchPipeline:
         model_predict = self._make_model_predictor(experiment_id, factor_names)
         scorer = _ModelScorer(self._factor_store, model_predict, factor_names)
 
+        # TopkDropout selector for turnover-controlled rebalancing
+        topk_selector = TopkDropoutSelector(
+            TopkDropoutConfig(topk=self.config.top_n, n_drop=self.config.n_drop)
+        )
+
         selections: list[tuple[str, list[str]]] = []
+        current_holdings: set[str] = set()
 
         for date_str in rebalance_dates:
             sub_bars = {
@@ -384,10 +395,12 @@ class AlphaResearchPipeline:
             filtered = self._filter.filter(avail, sub_bars, filter_cfg)
 
             scores = scorer.score(filtered, sub_bars)
-            ranked = sorted(scores.items(), key=lambda x: x[1], reverse=True)
-            top_syms = [s for s, _ in ranked[:self.config.top_n]]
-            if top_syms:
-                selections.append((date_str, top_syms))
+            new_holdings, _to_buy, _to_sell = topk_selector.select(
+                scores, current_holdings, filtered
+            )
+            if new_holdings:
+                selections.append((date_str, new_holdings))
+            current_holdings = set(new_holdings)
 
         return selections
 

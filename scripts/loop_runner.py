@@ -234,10 +234,13 @@ def build_train_dataset(
         closes = tdf["close"].astype(float).values
         fwd = pd.Series(closes).shift(-forward_days) / pd.Series(closes) - 1
 
+        from app.alpha_research.preprocessor import FeaturePipeline  # noqa: PLC0415
+        _pipeline = FeaturePipeline.default()
         for i in range(30, len(tdf) - forward_days):
             window = tdf.iloc[max(0, i - 59):i + 1]
             try:
                 feat = factor_store.compute_batch(factor_names, window)
+                feat = _pipeline.fit_transform(feat)
                 last_row = feat.iloc[-1]
                 if last_row.isna().sum() > len(factor_names) // 2:
                     continue
@@ -330,6 +333,8 @@ def add_ml_scores_to_scorer(
     if model is None or alpha == 0.0:
         return f_scores
 
+    from app.alpha_research.preprocessor import FeaturePipeline  # noqa: PLC0415
+
     # ML predictions
     ml_raw: dict[str, float] = {}
     for sym in symbols:
@@ -338,6 +343,7 @@ def add_ml_scores_to_scorer(
             continue
         try:
             feat = factor_store.compute_batch(feature_names, df)
+            feat = FeaturePipeline.default().fit_transform(feat)
             last_row = feat.iloc[-1].fillna(0).values.reshape(1, -1)
             ml_raw[sym] = float(model.predict(last_row)[0])
         except Exception:

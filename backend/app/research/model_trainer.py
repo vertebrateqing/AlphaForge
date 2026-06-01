@@ -89,8 +89,11 @@ class ModelTrainer:
         if "date" in bars_df.columns:
             bars_df = bars_df.sort_values("date").reset_index(drop=True)
 
-        # Compute features with MAD normalisation
-        features_df = self._factor_store.compute_batch(factor_names, bars_df, normalize=True)
+        # Compute features and apply FeaturePipeline (fillna → inf → CSRankNorm).
+        # normalize=False because FeaturePipeline handles all normalisation.
+        from app.alpha_research.preprocessor import FeaturePipeline  # noqa: PLC0415
+        features_df = self._factor_store.compute_batch(factor_names, bars_df, normalize=False)
+        features_df = FeaturePipeline.default().fit_transform(features_df)
         if features_df.empty:
             raise ModelTrainingError("No features computed - check factor names")
 

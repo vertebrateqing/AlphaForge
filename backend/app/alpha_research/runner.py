@@ -30,6 +30,7 @@ import pandas as pd
 from app.alpha_research.evaluator import FactorEvaluator
 from app.alpha_research.factor_coder import FactorCoder
 from app.alpha_research.feedback import FeedbackGenerator
+from app.alpha_research.hypothesis_generator import HypothesisContext, HypothesisGenerator
 from app.alpha_research.trajectory import (
     BacktestMetrics,
     FactorSpec,
@@ -107,6 +108,7 @@ class AlphaResearchRunner:
         self.feedback  = FeedbackGenerator(anthropic_client)
         self.mutation  = MutationOperator(anthropic_client)
         self.crossover = CrossoverOperator(anthropic_client)
+        self.hyp_gen   = HypothesisGenerator(anthropic_client, max_history_rounds=6)
 
         ec = config.evolution
         ec.save_dir = config.save_dir
@@ -114,6 +116,15 @@ class AlphaResearchRunner:
         ec.forward_days   = config.forward_days
         self.pool       = TrajectoryPool(Path(config.save_dir) / "pool.json")
         self.controller = EvolutionController(ec, pool=self.pool)
+
+        # Optional quality gate and factor library (created when save_dir is set)
+        if config.save_dir:
+            from app.alpha_research.quality_gate import FactorQualityGate
+            from app.alpha_research.factor_library import FactorLibrary
+            from app.research.factor_store import FactorStore
+            self.quality_gate = FactorQualityGate(FactorStore(db=None), anthropic_client)
+            lib_path = Path(config.save_dir) / "factor_library.json"
+            self.factor_library = FactorLibrary(lib_path)
 
     # ── Public API ──────────────────────────────────────────────────────
 
@@ -230,6 +241,25 @@ class AlphaResearchRunner:
             ),
         )
 
+        # Quality gate filtering (before evaluation)
+        if factors and hasattr(self, "quality_gate"):
+            sample_bars = next(iter(self.bars_dict.values()), pd.DataFrame())
+            filtered: list[FactorSpec] = []
+            for f in factors:
+                try:
+                    qr = self.quality_gate.check(f, sample_bars)
+                    if qr.severity != "critical":
+                        filtered.append(f)
+                    else:
+                        logger.info(
+                            "Quality gate rejected factor '%s' (critical): %s",
+                            f.name, qr.complexity_feedback or qr.redundancy_feedback,
+                        )
+                except Exception as qe:
+                    logger.warning("Quality gate error for '%s': %s", f.name, qe)
+                    filtered.append(f)  # include on error (warn mode default)
+            factors = filtered
+
         # Evaluate factors
         if factors and self.bars_dict:
             primary = factors[0]
@@ -266,6 +296,37 @@ class AlphaResearchRunner:
         )
         traj.feedback = fb_result.to_text()
 
+        # Add factors to persistent library
+        if hasattr(self, "factor_library"):
+            from app.alpha_research.factor_library import FactorRecord
+            import hashlib
+            from datetime import datetime
+            now_iso = datetime.utcnow().isoformat()
+            for f in traj.factors:
+                fid = hashlib.md5((f.name + f.expression).encode()).hexdigest()
+                self.factor_library.add(FactorRecord(
+                    factor_id        = fid,
+                    name             = f.name,
+                    expression       = f.expression,
+                    code             = f.code,
+                    description      = f.description,
+                    hypothesis       = traj.hypothesis,
+                    category         = "llm_generated",
+                    trajectory_id    = traj.trajectory_id,
+                    parent_ids       = traj.parent_ids,
+                    evolution_phase  = traj.phase.value,
+                    round_idx        = traj.round_idx,
+                    rank_ic          = traj.metrics.rank_ic,
+                    ic_ir            = traj.metrics.ic_ir,
+                    backtest_sharpe  = 0.0,
+                    backtest_mdd     = 0.0,
+                    n_eval_dates     = traj.metrics.n_dates,
+                    quality_passed   = True,
+                    quality_severity = "none",
+                    created_at       = now_iso,
+                    updated_at       = now_iso,
+                ))
+
         logger.info(
             "[%s round=%d dir=%s] RankIC=%.4f ICIR=%.3f | %s",
             task.phase.value, task.round_idx, task.direction_id,
@@ -280,25 +341,61 @@ class AlphaResearchRunner:
 
         Returns (hypothesis, reasoning, observation).
         """
+        # Build HypothesisContext history from guidance (populated by controller)
+        history_dicts: list[dict[str, Any]] = task.guidance.get("history", [])
+        history = [HypothesisContext(**d) for d in history_dicts]
+
         if task.phase == RoundPhase.ORIGINAL:
-            # Use the user-provided research direction for this direction_id
             idx = int(task.direction_id) % len(self.config.research_directions)
-            seed = self.config.research_directions[idx]
-            return seed, f"Initial exploration of: {seed}", ""
+            direction = self.config.research_directions[idx]
+            result = self.hyp_gen.generate(
+                research_direction=direction,
+                history=history,
+                phase="original",
+            )
+            return (
+                result.hypothesis,
+                result.concise_justification,
+                result.concise_observation,
+            )
 
         if task.phase == RoundPhase.MUTATION:
             parent_id = task.parent_ids[0] if task.parent_ids else None
             parent = self.pool.get(parent_id) if parent_id else None
+            parent_hyp = parent.hypothesis if parent else ""
+
             if parent is None:
                 # Fallback: treat as original
                 idx = int(task.direction_id) % len(self.config.research_directions)
                 seed = self.config.research_directions[idx]
                 return seed, "Mutation fallback (no parent)", ""
-            result = self.mutation.generate(parent)
+
+            # Try mutation operator first; fall back to HypothesisGenerator
+            try:
+                result_dict = self.mutation.generate(parent)
+                hyp = result_dict.get("hypothesis", "")
+                if hyp:
+                    return (
+                        hyp,
+                        result_dict.get("reasoning", ""),
+                        result_dict.get("observation", ""),
+                    )
+            except Exception as exc:
+                logger.debug("Mutation operator failed: %s", exc)
+
+            # HypothesisGenerator with history context
+            idx = int(task.direction_id) % len(self.config.research_directions)
+            direction = self.config.research_directions[idx]
+            gen_result = self.hyp_gen.generate(
+                research_direction=direction,
+                history=history,
+                phase="mutation",
+                parent_hypothesis=parent_hyp,
+            )
             return (
-                result.get("hypothesis", parent.hypothesis),
-                result.get("reasoning", ""),
-                result.get("observation", ""),
+                gen_result.hypothesis,
+                gen_result.concise_justification,
+                gen_result.concise_observation,
             )
 
         if task.phase == RoundPhase.CROSSOVER:

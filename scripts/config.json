@@ -36,6 +36,8 @@
 
   "selection": {
     "top_n": 10,
+    "topk": 10,
+    "n_drop": 3,
     "weight_scheme": "equal",
     "filter": {
       "min_price":             5.0,
@@ -62,6 +64,26 @@
     "enabled": false,
     "top_n": 12,
     "_comment": "When enabled, overrides 'factors' with top IC-ranked factors from ALL_FACTORS. Claude can set enabled=true for a factor discovery run."
+  },
+
+  "preprocessing": {
+    "pipeline": "default"
+  },
+
+  "quality_gate": {
+    "enabled": true,
+    "strictness": "warn",
+    "symbol_length_threshold": 300,
+    "base_features_threshold": 6,
+    "redundancy_ic_threshold": 0.99
+  },
+
+  "factor_library": {
+    "path": "/tmp/alphaforge_factor_library.json"
+  },
+
+  "hypothesis": {
+    "max_history_rounds": 6
   },
 
   "objective": {
