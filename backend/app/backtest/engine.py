@@ -115,6 +115,10 @@ class BacktestEngine:
         daily_values: list[dict[str, Any]] = []
         trades: list[dict[str, Any]] = []
 
+        # T+1 deferred order queues: (symbol, shares_or_weight, prev_close)
+        deferred_sells: list[tuple[str, float, float]] = []
+        deferred_buys: list[tuple[str, float, float]] = []
+
         # Pre-index bars by symbol and date
         bars_indexed: dict[str, dict[str, dict[str, float]]] = {}
         for sym in universe:
@@ -171,7 +175,7 @@ class BacktestEngine:
                 volume = bar_data["volume"]
                 close_history[sym].append(close)
 
-                # Build bar dict for strategy
+                # Build bar dict for strategy — only T-day data visible
                 bar_dict = {
                     "symbol": sym,
                     "date": date_str,
@@ -198,18 +202,31 @@ class BacktestEngine:
                 if signal is None:
                     continue
 
-                # T+1: process signals at next open (simplified: use same day close)
-                exec_price = close * (1 + config.slippage if signal.side == "buy" else 1 - config.slippage)
-
+                # A股 T+1：信号在 T 日收盘产生，下一交易日才能成交
+                # 将信号加入 pending 队列，使用 T 日收盘价作为基准（次日执行时换成 T+1 开盘）
                 if signal.side == "buy" and sym not in positions:
-                    pending_buys.append((sym, signal.weight, exec_price))
+                    pending_buys.append((sym, signal.weight, close))
                 elif signal.side == "sell" and sym in positions:
-                    pending_sells.append((sym, positions[sym], exec_price))
+                    # 卖出同样放入 pending，当日买入的股票不能当日卖（已在上方通过 positions 检查隐含）
+                    pending_sells.append((sym, positions[sym], close))
 
-            # Execute sells first (free up cash)
-            for sym, shares, price in pending_sells:
-                proceeds = shares * price * (1 - config.commission_rate)
-                cost_basis = position_cost.get(sym, price) * shares
+            # ── T+1 成交：用 T+1 日开盘价执行昨日信号 ──────────────────────────
+            # 注意：pending_sells/pending_buys 在本轮结束时放入 deferred，
+            # 下一个 date_str 迭代时才真正执行。
+            # 为此需要在循环外维护一个 deferred 队列。
+            # （本轮先处理上一日 deferred，再把本日信号加入 deferred）
+
+            # 实际执行上一轮 deferred 的卖/买
+            for sym, shares, prev_close in deferred_sells:
+                # 用 T+1 开盘价成交；若无数据则用前收盘价
+                sym_bars = bars_indexed.get(sym, {})
+                next_bar = sym_bars.get(date_str)
+                exec_px = next_bar["open"] if next_bar else prev_close
+                exec_px = exec_px * (1 - config.slippage)
+                if positions.get(sym, 0) <= 0:
+                    continue
+                proceeds = shares * exec_px * (1 - config.commission_rate)
+                cost_basis = position_cost.get(sym, exec_px) * shares
                 pnl = proceeds - cost_basis
                 cash += proceeds
                 trades.append({
@@ -217,40 +234,48 @@ class BacktestEngine:
                     "symbol": sym,
                     "side": "sell",
                     "shares": shares,
-                    "price": price,
+                    "price": exec_px,
                     "proceeds": proceeds,
-                    "commission": shares * price * config.commission_rate,
+                    "commission": shares * exec_px * config.commission_rate,
                     "pnl": pnl,
                 })
                 del positions[sym]
-                if sym in position_cost:
-                    del position_cost[sym]
+                position_cost.pop(sym, None)
 
-            # Execute buys
-            for sym, weight, price in pending_buys:
+            for sym, weight, prev_close in deferred_buys:
+                if sym in positions:
+                    continue
+                sym_bars = bars_indexed.get(sym, {})
+                next_bar = sym_bars.get(date_str)
+                exec_px = next_bar["open"] if next_bar else prev_close
+                exec_px = exec_px * (1 + config.slippage)
                 alloc_cash = portfolio_value * weight
-                alloc_cash = min(alloc_cash, cash * 0.95)  # don't exceed 95% of available cash
-                if alloc_cash < price * 100:  # minimum 1 lot (100 shares)
+                alloc_cash = min(alloc_cash, cash * 0.95)
+                if alloc_cash < exec_px * 100:
                     continue
-                shares = (alloc_cash // (price * 100)) * 100  # round to 100 shares
-                if shares <= 0:
+                shares_n = (alloc_cash // (exec_px * 100)) * 100
+                if shares_n <= 0:
                     continue
-                cost = shares * price * (1 + config.commission_rate)
+                cost = shares_n * exec_px * (1 + config.commission_rate)
                 if cost > cash:
                     continue
                 cash -= cost
-                positions[sym] = shares
-                position_cost[sym] = price
+                positions[sym] = shares_n
+                position_cost[sym] = exec_px
                 trades.append({
                     "date": date_str,
                     "symbol": sym,
                     "side": "buy",
-                    "shares": shares,
-                    "price": price,
+                    "shares": shares_n,
+                    "price": exec_px,
                     "proceeds": -cost,
-                    "commission": shares * price * config.commission_rate,
+                    "commission": shares_n * exec_px * config.commission_rate,
                     "pnl": 0.0,
                 })
+
+            # 本日信号放入 deferred，下一交易日执行
+            deferred_sells = list(pending_sells)
+            deferred_buys = list(pending_buys)
 
             # End of day portfolio value
             eod_value = cash

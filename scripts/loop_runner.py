@@ -670,10 +670,12 @@ def run_backtest(
             rebalance_dates.add(d)
             prev_month = m
 
-    # Index bars by symbol/date for fast lookup
-    price_idx: dict[str, dict[str, float]] = {}
+    # Index bars by symbol/date → both close (for valuation) and open (for T+1 execution)
+    close_idx: dict[str, dict[str, float]] = {}
+    open_idx:  dict[str, dict[str, float]] = {}
     for sym, df in bars.items():
-        price_idx[sym] = dict(zip(df["date"].astype(str), df["close"].astype(float)))
+        close_idx[sym] = dict(zip(df["date"].astype(str), df["close"].astype(float)))
+        open_idx[sym]  = dict(zip(df["date"].astype(str), df["open"].astype(float)))
 
     portfolio_value = capital
     cash = capital
@@ -684,13 +686,60 @@ def run_backtest(
     trades: list[dict] = []
     current_selection: list[str] = []
 
+    # T+1 deferred queues: (sym, shares_or_alloc, signal_date)
+    deferred_sells: list[tuple[str, float]] = []   # (sym, shares)
+    deferred_buys:  list[tuple[str, float]] = []   # (sym, alloc_cash)
+
     for date_str in all_dates:
-        # Rebalance
+
+        # ── Execute T+1 deferred orders from previous session ──────────────
+        # 用今日开盘价成交昨日信号
+        for sym, shares in deferred_sells:
+            if positions.get(sym, 0) <= 0:
+                continue
+            exec_px = open_idx.get(sym, {}).get(date_str) or close_idx.get(sym, {}).get(date_str, 0)
+            if exec_px <= 0:
+                continue
+            exec_px *= (1 - slippage)
+            proceeds = shares * exec_px * (1 - commission)
+            pnl = proceeds - pos_cost.get(sym, exec_px) * shares
+            cash += proceeds
+            trades.append({"date": date_str, "symbol": sym, "side": "sell",
+                           "shares": shares, "price": exec_px, "pnl": pnl})
+            del positions[sym]
+            pos_cost.pop(sym, None)
+
+        # 先卖再买（卖出释放资金后才知道可用资金）
+        new_buys_cash = cash * 0.95
+        n_buys = len(deferred_buys)
+        if n_buys > 0:
+            alloc_per = new_buys_cash / n_buys
+        for sym, _ in deferred_buys:
+            if sym in positions:
+                continue
+            exec_px = open_idx.get(sym, {}).get(date_str) or close_idx.get(sym, {}).get(date_str, 0)
+            if exec_px <= 0:
+                continue
+            exec_px *= (1 + slippage)
+            shares = (alloc_per // (exec_px * 100)) * 100
+            if shares <= 0:
+                continue
+            cost = shares * exec_px * (1 + commission)
+            if cost > cash:
+                continue
+            cash -= cost
+            positions[sym] = shares
+            pos_cost[sym] = exec_px
+            trades.append({"date": date_str, "symbol": sym, "side": "buy",
+                           "shares": shares, "price": exec_px, "pnl": 0.0})
+
+        deferred_sells = []
+        deferred_buys  = []
+
+        # ── Generate today's signals (T日收盘后产生，T+1执行）──────────────
         if date_str in rebalance_dates:
-            # Determine universe at this date: only stocks with data
-            avail = [s for s, px in price_idx.items() if date_str in px]
+            avail = [s for s in close_idx if date_str in close_idx[s]]
             filt  = hard_filter(avail, bars, cfg)
-            # Use bars up to this date for scoring
             sub_bars = {
                 s: bars[s][bars[s]["date"] <= date_str].reset_index(drop=True)
                 for s in filt if s in bars
@@ -699,46 +748,22 @@ def run_backtest(
             ranked = sorted(scores.items(), key=lambda x: x[1], reverse=True)
             new_sel = [s for s, _ in ranked[:top_n]]
 
-            # Sell removed positions
-            to_sell = [s for s in list(positions) if s not in new_sel]
-            for sym in to_sell:
-                px = price_idx.get(sym, {}).get(date_str)
-                if px and positions.get(sym, 0) > 0:
-                    shares = positions[sym]
-                    proceeds = shares * px * (1 - slippage) * (1 - commission)
-                    pnl = proceeds - pos_cost.get(sym, px) * shares
-                    cash += proceeds
-                    trades.append({"date": date_str, "symbol": sym, "side": "sell",
-                                   "shares": shares, "price": px, "pnl": pnl})
-                    del positions[sym]
-                    pos_cost.pop(sym, None)
+            # Queue sells: positions not in new selection
+            for sym in list(positions):
+                if sym not in new_sel:
+                    deferred_sells.append((sym, positions[sym]))
 
-            # Buy new positions
-            if new_sel:
-                alloc_per = cash * 0.95 / len(new_sel)
-                for sym in new_sel:
-                    if sym in positions:
-                        continue
-                    px = price_idx.get(sym, {}).get(date_str)
-                    if not px or px <= 0:
-                        continue
-                    shares = (alloc_per // (px * 100)) * 100
-                    if shares <= 0:
-                        continue
-                    cost = shares * px * (1 + slippage) * (1 + commission)
-                    if cost > cash:
-                        continue
-                    cash -= cost
-                    positions[sym] = shares
-                    pos_cost[sym] = px
-                    trades.append({"date": date_str, "symbol": sym, "side": "buy",
-                                   "shares": shares, "price": px, "pnl": 0.0})
+            # Queue buys: new symbols not currently held
+            for sym in new_sel:
+                if sym not in positions:
+                    deferred_buys.append((sym, 0.0))   # alloc calculated at execution
+
             current_selection = new_sel
 
-        # Daily portfolio value
+        # ── Daily portfolio valuation (use today's close) ──────────────────
         val = cash
         for sym, shares in positions.items():
-            px = price_idx.get(sym, {}).get(date_str)
+            px = close_idx.get(sym, {}).get(date_str)
             if px:
                 val += shares * px
         daily_values.append({"date": date_str, "value": round(val, 2)})
