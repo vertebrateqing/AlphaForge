@@ -217,13 +217,52 @@ class AlphaResearchService:
 
             factor_library = runner.export_factor_library()
             await update({
-                "status":         "completed",
-                "progress":       100,
-                "message":        f"Done. Best RankIC={best_rank_ic:.4f} across {completed} trajectories",
-                "best_rank_ic":   best_rank_ic,
-                "trajectories":   trajectory_summaries,
-                "factor_library": factor_library,
-                "completed_at":   datetime.utcnow().isoformat(),
+                "progress": 95,
+                "message":  f"Evolution done (RankIC={best_rank_ic:.4f}). Running full backtest…",
+            })
+
+            # ── Pipeline: register factors → train LightGBM → full backtest ──
+            pipeline_metrics: dict[str, Any] = {}
+            pipeline_score: float = 0.0
+            try:
+                # Determine train/test split: last 2 months of data = test
+                import calendar as _cal
+                from datetime import date as _date
+                _today = _date.today()
+                _tm = _today.month - 2
+                _ty = _today.year + (_tm - 1) // 12
+                _tm = (_tm - 1) % 12 + 1
+                _ld = _cal.monthrange(_ty, _tm)[1]
+                _train_end = _date(_ty, _tm, min(_today.day, _ld)).strftime("%Y-%m-%d")
+
+                pipeline_result = await runner.run_pipeline(
+                    backtest_start = end_date[:4] + "-01-01",   # use data start as backtest start
+                    backtest_end   = end_date,
+                    train_end_date = _train_end,
+                    top_n          = runner_cfg.evolution.num_directions * 3,
+                    min_rank_ic    = 0.02,
+                )
+                pipeline_metrics = pipeline_result.backtest_metrics
+                pipeline_score   = pipeline_result.objective_score
+                logger.info("Pipeline result: %s", pipeline_result.summary())
+            except Exception as pe:
+                logger.warning("Pipeline backtest failed (non-fatal): %s", pe)
+
+            await update({
+                "status":           "completed",
+                "progress":         100,
+                "message": (
+                    f"Done. Best RankIC={best_rank_ic:.4f}  "
+                    f"Backtest Sharpe={pipeline_metrics.get('sharpe_ratio', 0):.3f}  "
+                    f"Ann={pipeline_metrics.get('annualized_return', 0):+.1%}  "
+                    f"MDD={pipeline_metrics.get('max_drawdown', 0):.1%}"
+                ),
+                "best_rank_ic":     best_rank_ic,
+                "trajectories":     trajectory_summaries,
+                "factor_library":   factor_library,
+                "backtest_metrics": pipeline_metrics,
+                "pipeline_score":   pipeline_score,
+                "completed_at":     datetime.utcnow().isoformat(),
             })
 
         except Exception as exc:

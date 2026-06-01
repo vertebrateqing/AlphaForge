@@ -165,6 +165,33 @@ class AlphaResearchRunner:
         best = self.controller.best_trajectory()
         return best.factors if best else []
 
+    async def run_pipeline(
+        self,
+        backtest_start: str = "2024-01-01",
+        backtest_end:   str = "2026-03-31",
+        train_end_date: str = "2025-06-01",
+        top_n:          int = 10,
+        min_rank_ic:    float = 0.02,
+    ) -> Any:
+        """Run full pipeline: evolve factors → register → train → backtest.
+
+        Call this AFTER run() has completed.
+        Returns PipelineResult with IC metrics + full backtest metrics.
+        """
+        from app.alpha_research.pipeline import AlphaResearchPipeline, PipelineConfig
+
+        cfg = PipelineConfig(
+            min_rank_ic      = min_rank_ic,
+            train_end_date   = train_end_date,
+            backtest_start   = backtest_start,
+            backtest_end     = backtest_end,
+            top_n            = top_n,
+            merge_with_builtins = True,
+        )
+        pipeline = AlphaResearchPipeline(cfg, self.bars_dict)
+        trajectories = self.pool.all_trajectories()
+        return await pipeline.run(trajectories)
+
     def export_factor_library(self) -> list[dict[str, Any]]:
         """Export all valid trajectories as a factor library (JSON-serialisable)."""
         return [

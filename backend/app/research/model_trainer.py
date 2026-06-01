@@ -161,10 +161,10 @@ class ModelTrainer:
                 }
                 params.update(hyperparams)
                 return lgb.LGBMRegressor(**params)
-            except ImportError:
-                pass
+            except (ImportError, OSError):
+                logger.debug("lightgbm unavailable (libomp missing), trying xgboost")
 
-        if model_type == "xgboost":
+        if model_type in ("xgboost", "lightgbm"):
             try:
                 import xgboost as xgb  # type: ignore[import]
                 params = {
@@ -175,14 +175,22 @@ class ModelTrainer:
                     "subsample": 0.8,
                     "verbosity": 0,
                 }
-                params.update(hyperparams)
+                params.update({k: v for k, v in hyperparams.items()
+                                if k in params})
                 return xgb.XGBRegressor(**params)
-            except ImportError:
-                pass
+            except (ImportError, OSError, Exception) as e:
+                if "libomp" in str(e) or "libxgboost" in str(e) or "XGBoostError" in type(e).__name__:
+                    logger.debug("xgboost unavailable (libomp missing), using sklearn GBR")
+                else:
+                    raise
 
-        # Fallback: sklearn RandomForest
-        from sklearn.ensemble import RandomForestRegressor  # type: ignore[import]
-        return RandomForestRegressor(n_estimators=100, max_depth=6, n_jobs=-1)
+        # Fallback: sklearn GradientBoosting (pure Python, no native libs needed)
+        from sklearn.ensemble import GradientBoostingRegressor  # type: ignore[import]
+        return GradientBoostingRegressor(
+            n_estimators=min(hyperparams.get("n_estimators", 100), 100),
+            max_depth=hyperparams.get("max_depth", 4),
+            learning_rate=hyperparams.get("learning_rate", 0.05),
+        )
 
     def _compute_model_metrics(
         self, y_true: np.ndarray, y_pred: np.ndarray
