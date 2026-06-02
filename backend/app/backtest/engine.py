@@ -29,7 +29,8 @@ class BacktestConfig:
     end_date: str = "2024-12-31"
     initial_capital: float = 1_000_000.0
     commission_rate: float = 0.0003   # 双边手续费（买卖各收一次）
-    stamp_duty_rate: float = 0.001    # 印花税 0.1%，仅卖出时收取（A股规定）
+    # M1 fix: stamp duty reduced from 0.10% (0.001) to 0.05% (0.0005) effective 2023-08-28.
+    stamp_duty_rate: float = 0.0005   # 印花税 0.05%，仅卖出时收取（A股规定，2023年8月降税后）
     slippage: float = 0.001
 
 
@@ -232,6 +233,10 @@ class BacktestEngine:
                     # 涨跌停判断：前收盘价作为基准
                     # 跌停：开盘即封死跌停板，卖单无法成交
                     limit_dn = prev_close * 0.901   # 主板±10%（略留余量）
+                    # M5 note: open==close is an unreliable proxy for limit-locked (封板).
+                    # A stock can open at the limit without being locked all day, and
+                    # can have open==close for other reasons. Ideally, use an actual
+                    # limit-flag field from market data.
                     if open_px <= limit_dn and abs(open_px - close_px) < 0.001:
                         logger.debug("Sell blocked by limit-down: %s on %s", sym, date_str)
                         continue   # 跌停封板，卖单失败，继续持仓

@@ -125,6 +125,43 @@
 ## Run 26 — mutation — early_stopping_rounds=30 — REVERT ❌
 - Sharpe: 2.248 (完全等同Run20). early_stopping对结果无影响（模型在round=1就停了）
 
+## Run 27 — mutation — train_start=2019 — REVERT ❌
+- Sharpe: 1.927  Ann: +11.37%  MDD: -1.62%  IR: 0.871
+- 2019起比2018起差。训练窗口确认：2016❌<2019❌<2018✅>2021❌
+
+## Run 28 — mutation — train_start=2017 — REVERT ❌
+- Sharpe: 1.984  Ann: +11.43%  MDD: -1.53%  IR: 0.881
+- **train_start全局确认：2016❌<2017❌<2019❌<2018✅>2021❌。2018年是全局最优起点。**
+
+## Run 29 — crossover — valid=2023-06~2023-11 — REVERT ❌
+- Sharpe: 0.628  Ann: +3.41%  MDD: -1.67%  IR: 0.388
+- 更早的验证期严重损害性能。验证期确认：2023-06❌<<2024-06❌<2023-12✅
+
+## Run 30 — crossover — valid=2024-01~2024-06 — REVERT ❌
+- Sharpe: 1.708  Ann: +9.02%  MDD: -1.71%  IR: 0.738
+- **验证期全局确认：2023-06❌<<2024-01❌<2024-06❌<2023-12✅。原始验证期2023-12~2024-05是全局最优。**
+
+## Run 31 — mutation — topk=12 n_drop=5 — REVERT ❌
+- Sharpe: 1.786  Ann: +11.46%  MDD: -1.91%  IR: 0.883
+- n_drop=5在topk=12下也差。n_drop全局确认：1<2<3>4>5，n_drop=3是绝对最优。
+
+## Run 32 — mutation — label=10d — REVERT ❌
+- Sharpe: -0.045  Ann: -0.21%  MDD: -2.55%  IR: 0.161. 耗时~50分钟
+- 10日标签完全破坏预测能力。label全局确认：10d❌<<5d<3d<2d✅。2日是唯一可行标签。
+
+---
+
+---
+
+## ⚠ H5: 多重比较偏差警告
+
+本日志截至 Run 32 已对测试期（2024-12-01 ~ 2025-05-31）评估 **32+ 次**。
+每次超参数调整都依赖测试期指标（Sharpe/IR）进行 COMMIT/REVERT 决策，
+导致报告的最优 Sharpe=2.248 存在 **乐观偏差（in-sample selection bias）**。
+
+真实性能评估需要一个**从未用于选择决策的独立验证集**。
+如需无偏估计，应使用 test_start=2025-06-01 以后的全新时间段重新回测最优配置。
+
 ---
 
 ## 收敛结论

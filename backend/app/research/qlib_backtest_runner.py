@@ -40,7 +40,8 @@ QLIB_EXCHANGE_KWARGS: dict[str, Any] = {
     "limit_threshold": 0.095,   # A-share ~±10% price limit
     "deal_price": "open",        # execute at next-day open (T+1)
     "open_cost": 0.0005,         # 0.05% buy commission
-    "close_cost": 0.0015,        # 0.15% sell (0.05% commission + 0.10% stamp duty)
+    # M1 fix: stamp duty reduced from 0.10% to 0.05% effective 2023-08-28.
+    "close_cost": 0.0010,        # 0.10% sell (0.05% commission + 0.05% stamp duty)
     "min_cost": 5,               # minimum cost per trade (CNY)
 }
 
@@ -250,50 +251,49 @@ class QlibBacktestRunner:
                 exchange_kwargs=QLIB_EXCHANGE_KWARGS,
             )
 
-            # 6. risk_analysis
+            # 6. Extract portfolio DataFrame
             # In Qlib 0.9.7, portfolio_metric_dict["1day"] is a tuple:
             #   (DataFrame with columns [account, return, bench, ...], dict of positions)
             pmd_1day = portfolio_metric_dict["1day"]
             if isinstance(pmd_1day, tuple):
-                port_df = pmd_1day[0]   # DataFrame: index=datetime, cols include 'return','bench'
+                port_df = pmd_1day[0]
             else:
-                port_df = pmd_1day      # older Qlib: dict with 'ex' key
+                port_df = pmd_1day
 
-            # Compute excess return = strategy return - benchmark return
+            # H3 fix: compute Sharpe and IR separately from correct return series.
+            #   Sharpe = annualized strategy return / strategy return volatility
+            #   IR     = annualized excess return / excess return volatility
+            # Previously, both were computed from risk_analysis(excess) and set to
+            # analysis_df.loc["information_ratio"], so sharpe_ratio == information_ratio.
+            n_days = max(len(port_df), 1)
             excess = port_df["return"] - port_df["bench"]
-            analysis_df = risk_analysis(excess)
+
+            # Strategy metrics (for Sharpe)
+            ann_ret = (1 + float(port_df["return"].sum())) ** (252 / n_days) - 1
+            ret_vol = float(port_df["return"].std()) * (252 ** 0.5)
+            sharpe = ann_ret / ret_vol if ret_vol > 1e-10 else 0.0
+
+            # Excess return metrics (for IR and MDD on excess series)
+            excess_mean = float(excess.mean()) * 252
+            excess_std  = float(excess.std())  * (252 ** 0.5)
+            ir = excess_mean / excess_std if excess_std > 1e-10 else 0.0
+
+            cum = (1 + port_df["return"]).cumprod()
+            mdd = float(((cum - cum.cummax()) / cum.cummax()).min())
 
             backtest_metrics: dict[str, float] = {
-                "annualized_return":  float(analysis_df.loc["annualized_return", "risk"]),
-                "sharpe_ratio":       float(analysis_df.loc["information_ratio", "risk"]),
-                "max_drawdown":       float(analysis_df.loc["max_drawdown", "risk"]),
-                "information_ratio":  float(analysis_df.loc["information_ratio", "risk"]),
+                "annualized_return": ann_ret,
+                "sharpe_ratio":      sharpe,  # strategy return / strategy vol
+                "max_drawdown":      mdd,
+                "information_ratio": ir,      # excess return / excess vol
             }
-            # Fallback: use simpler calculation if structure differs
-            try:
-                ann_ret = float(port_df["return"].sum())   # cumulative
-                ann_ret = (1 + ann_ret) ** (252 / max(len(port_df), 1)) - 1
-                excess_mean = float(excess.mean()) * 252
-                excess_std  = float(excess.std())  * (252 ** 0.5)
-                ir = excess_mean / excess_std if excess_std > 1e-10 else 0.0
-                cum = (1 + port_df["return"]).cumprod()
-                mdd = float(((cum - cum.cummax()) / cum.cummax()).min())
-                backtest_metrics = {
-                    "annualized_return": ann_ret,
-                    "sharpe_ratio":      ir,
-                    "max_drawdown":      mdd,
-                    "information_ratio": ir,
-                }
-            except Exception:
-                pass
+
         except Exception as exc:
-            logger.error("qlib_backtest failed: %s", exc)
-            backtest_metrics = {
-                "annualized_return": 0.0,
-                "sharpe_ratio": 0.0,
-                "max_drawdown": 0.0,
-                "information_ratio": 0.0,
-            }
+            # H4 fix: raise instead of silently returning zeros.
+            # Returning {"sharpe_ratio": 0.0, ...} is indistinguishable from a
+            # strategy that genuinely produced zero returns, causing the evolutionary
+            # loop to record a failed backtest as a valid result.
+            raise RuntimeError(f"qlib_backtest pipeline failed: {exc}") from exc
 
         return {
             **ic_metrics,

@@ -114,6 +114,12 @@ if __name__ == "__main__":
                 _df300 = _ak.index_stock_cons_weight_csindex(symbol="000300")
                 UNIVERSE_RAW = _df300["成分券代码"].astype(str).str.zfill(6).tolist()
                 log(f"  股票池  : CSI300 {len(UNIVERSE_RAW)} 只（实时获取）")
+                # H1 WARNING: survivorship bias — this fetches TODAY's CSI300 constituents.
+                # Stocks delisted or dropped from the index during the backtest period are
+                # excluded; stocks added after the period are included. This inflates
+                # backtest returns. Point-in-time membership data (Wind/Bloomberg) needed
+                # for production-grade analysis.
+                log("  ⚠ [H1] 幸存者偏差：使用今日CSI300成分，历史回测不含已退市/已调出股票")
             except Exception as _e:
                 log(f"  ⚠ CSI300 获取失败 ({_e})，使用默认20只")
                 UNIVERSE_RAW = [
@@ -141,7 +147,10 @@ if __name__ == "__main__":
     VALID_END   = _ar_cfg.get("valid_end",   "2022-12-31")
     TEST_START  = _ar_cfg.get("test_start",  "2023-01-01")
     TEST_END    = _ar_cfg.get("test_end",    "2024-06-30")
-    DATA_START  = "2016-01-01";  DATA_END = "2024-12-31"
+    DATA_START = "2016-01-01"
+    # C2 fix: DATA_END must cover the full test period; was hardcoded to "2024-12-31"
+    # which silently truncated test sets ending after that date.
+    DATA_END = TEST_END
     TOPK    = _ar_cfg.get("topk",   30)
     N_DROP  = _ar_cfg.get("n_drop",  5)
     ACCOUNT = 10_000_000
@@ -201,19 +210,31 @@ if __name__ == "__main__":
 
     date_to_idx = {d: i for i, d in enumerate(global_calendar)}
     n_days = len(global_calendar)
-    FIELDS = ["open", "high", "low", "close", "volume", "factor"]
+    # M2 fix: include vwap so Alpha158's VWAP-based factors (VWAP0, WVMA*) are correct.
+    # vwap = (open+high+low+close)/4 when tick-level amount/volume is unavailable.
+    FIELDS = ["open", "high", "low", "close", "volume", "factor", "vwap"]
 
     def write_bin(feat_dir: Path, df: pd.DataFrame, dates: list[str]) -> None:
         feat_dir.mkdir(parents=True, exist_ok=True)
         for field in FIELDS:
-            arr = np.zeros(n_days, dtype=np.float32)
-            col = (np.ones(len(df)) if field == "factor"
-                   else df[field].astype(float).values if field in df.columns
-                   else np.zeros(len(df)))
+            # L2 fix: initialize with NaN so we can distinguish "no data yet" from
+            # "legitimately zero" (e.g. volume=0 on suspension days).
+            arr = np.full(n_days, np.nan, dtype=np.float32)
+            if field == "vwap":
+                col = ((df["open"] + df["high"] + df["low"] + df["close"]) / 4
+                       ).astype(float).values
+            elif field == "factor":
+                col = np.ones(len(df), dtype=np.float32)
+            elif field in df.columns:
+                col = df[field].astype(float).values
+            else:
+                col = np.zeros(len(df), dtype=np.float32)
             for i, d in enumerate(dates):
                 if d in date_to_idx:
                     arr[date_to_idx[d]] = col[i]
-            first = next((i for i, v in enumerate(arr) if v != 0), 0)
+            # Detect first day with actual data (NaN = stock not yet listed)
+            first = next((i for i, v in enumerate(arr) if not np.isnan(v)), 0)
+            arr = np.nan_to_num(arr, nan=0.0)
             with open(feat_dir / f"{field}.day.bin", "wb") as f:
                 f.write(struct.pack("<f", float(first)))
                 f.write(struct.pack(f"<{n_days - first}f", *arr[first:]))
@@ -422,8 +443,11 @@ if __name__ == "__main__":
         "limit_threshold": 0.095,   # 涨跌停保护（主板±10%，略留余量）
         "deal_price":      "open",   # T+1：次日开盘价成交
         "open_cost":       0.0005,   # 买入手续费 0.05%
-        "close_cost":      0.0015,   # 卖出 0.05%手续费 + 0.10%印花税
+        # M1 fix: 印花税自2023-08-28起由0.10%降至0.05%；卖出总成本0.05%+0.05%=0.10%
+        "close_cost":      0.0010,   # 卖出 0.05%手续费 + 0.05%印花税（2023年8月降税后）
         "min_cost":        5,        # 最低手续费 5 元
+        # M4 note: Qlib SimulatorExecutor 暂不支持独立 slippage 参数；
+        # 市场冲击通过 open_cost/close_cost 的保守估计隐式覆盖。
     }
 
     step("6.1  回测配置")
@@ -434,7 +458,7 @@ if __name__ == "__main__":
     log(f"  每期换出  : 最多 {N_DROP} 只（n_drop 控制换手率）")
     log(f"  成交价格  : 次日开盘价（T+1）")
     log(f"  买入手续费: {EXCHANGE_KWARGS['open_cost']:.2%}")
-    log(f"  卖出手续费: {EXCHANGE_KWARGS['close_cost']:.2%}（含印花税0.10%）")
+    log(f"  卖出手续费: {EXCHANGE_KWARGS['close_cost']:.2%}（0.05%手续费+0.05%印花税，2023-08-28降税后）")
     log(f"  涨跌停限制: ±{EXCHANGE_KWARGS['limit_threshold']:.1%}（封板时跳过成交）")
 
     step("6.2  执行 qlib_backtest")

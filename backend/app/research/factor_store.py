@@ -139,18 +139,24 @@ class FactorStore:
                 logger.warning("Skipping factor '%s': %s", name, exc)
         return pd.DataFrame(result)
 
-    def compute_ic(
+    def compute_tsic(
         self,
         name: str,
         bars: pd.DataFrame,
         forward_days: int = 5,
     ) -> dict[str, float]:
-        """Compute IC and ICIR for a factor against forward returns."""
+        """Compute time-series IC (TSIC) for a single stock.
+
+        M3 fix: renamed from compute_ic to compute_tsic to clarify what is being
+        computed. TSIC measures the correlation between a factor's time series and
+        forward returns for ONE stock over time. It is NOT cross-sectional IC (CSIC),
+        which measures how well a factor ranks stocks on a SINGLE date.
+        Use mine_factors_by_ic() in loop_runner.py for proper CSIC computation.
+        """
         factor = self.compute(name, bars)
         if factor.empty or len(bars) < forward_days + 5:
             return {"ic": 0.0, "icir": 0.0, "rank_ic": 0.0, "rank_icir": 0.0}
 
-        # Forward N-day returns
         closes = bars["close"].reset_index(drop=True)
         fwd_returns = closes.shift(-forward_days) / closes - 1.0
 
@@ -163,8 +169,6 @@ class FactorStore:
         f = factor_aligned[common_idx]
         r = fwd_returns[common_idx]
 
-        # Rolling IC (daily cross-sectional not possible with single stock)
-        # Use pearson correlation as IC
         ic = float(f.corr(r))
         rank_ic = float(f.rank().corr(r.rank()))
         if np.isnan(ic):
@@ -174,10 +178,14 @@ class FactorStore:
 
         return {
             "ic": round(ic, 6),
-            "icir": round(ic / max(abs(ic), 0.001), 4),  # simplified ICIR
+            "icir": round(ic / max(abs(ic), 0.001), 4),
             "rank_ic": round(rank_ic, 6),
             "rank_icir": round(rank_ic / max(abs(rank_ic), 0.001), 4),
         }
+
+    def compute_ic(self, name: str, bars: pd.DataFrame, forward_days: int = 5) -> dict[str, float]:
+        """Backward-compat alias for compute_tsic(). Prefer compute_tsic() explicitly."""
+        return self.compute_tsic(name, bars, forward_days)
 
 
 # ---------------------------------------------------------------------------

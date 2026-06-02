@@ -341,7 +341,12 @@ def add_ml_scores_to_scorer(
         if df is None or len(df) < 30:
             continue
         try:
-            feat = factor_store.compute_batch(feature_names, df)
+            # C1 fix: use last 60 bars to match training window size.
+            # Training normalises each 60-bar rolling window; using the full
+            # history here creates a distribution shift (more data → different
+            # median/MAD stats). Limiting to 60 bars keeps statistics consistent.
+            window = df.iloc[-60:]
+            feat = factor_store.compute_batch(feature_names, window)
             feat = FeaturePipeline.default().fit_transform(feat)
             last_row = feat.iloc[-1].fillna(0).values.reshape(1, -1)
             ml_raw[sym] = float(model.predict(last_row)[0])
@@ -378,8 +383,14 @@ def mine_factors_by_ic(
     factor_store: Any,
     forward_days: int = 5,
     top_n: int = 12,
+    data_end: str | None = None,
 ) -> dict[str, dict[str, Any]]:
-    """Score all FactorStore factors by cross-sectional IC, return top-N config dict."""
+    """Score all FactorStore factors by cross-sectional IC, return top-N config dict.
+
+    Args:
+        data_end: H2 fix — restrict IC computation to dates <= data_end to prevent
+            test-period leakage into factor selection. Pass train_end from config.
+    """
     from scipy.stats import spearmanr  # type: ignore[import]
 
     all_factor_names = [f["name"] for f in factor_store.list_factors()]
@@ -391,6 +402,10 @@ def mine_factors_by_ic(
         d for sym in sample_syms
         for d in (bars.get(sym, pd.DataFrame())["date"].astype(str).tolist() or [])
     })
+    # H2 fix: restrict to training period only — test-period dates must not influence
+    # factor selection, otherwise factor rankings leak future return information.
+    if data_end is not None:
+        all_dates = [d for d in all_dates if d <= data_end]
     if len(all_dates) > 252:
         all_dates = all_dates[-252:]
 
@@ -748,9 +763,11 @@ def main() -> int:
         filtered_for_mining = stock_filter.filter(
             list(bars.keys()), bars, selection_config.filter_config
         )
+        # H2 fix: pass train_end so IC mining is restricted to training period.
         mined = mine_factors_by_ic(
             filtered_for_mining, bars, factor_store,
             forward_days=forward_days, top_n=top_factors,
+            data_end=train_end,
         )
         if mined:
             cfg["factors"] = mined

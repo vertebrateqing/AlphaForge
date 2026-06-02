@@ -12,8 +12,9 @@ import pandas as pd
 
 logger = logging.getLogger(__name__)
 
-# Fields written for every symbol (factor = 1.0 means prices are already adjusted)
-_OHLCV_FIELDS = ["open", "high", "low", "close", "volume", "factor"]
+# M2 fix: include vwap so Alpha158's VWAP-based factors (VWAP0, WVMA*) are computed
+# correctly. vwap = (open+high+low+close)/4 when tick-level amount/volume unavailable.
+_OHLCV_FIELDS = ["open", "high", "low", "close", "volume", "factor", "vwap"]
 
 
 class QlibDataWriter:
@@ -109,9 +110,18 @@ class QlibDataWriter:
                 sym_idx = [date_to_idx[d] for d in date_col]
 
                 for field in _OHLCV_FIELDS:
+                    # L2 fix: use NaN initialization so we can distinguish "stock not yet
+                    # listed" (NaN) from "legitimately zero" (e.g. volume=0 on suspension).
                     arr = np.full(n_days, np.nan, dtype=np.float32)
                     if field == "factor":
                         values = np.ones(len(df), dtype=np.float32)
+                    elif field == "vwap":
+                        # M2 fix: approximate VWAP from OHLC when tick data unavailable
+                        if all(c in df.columns for c in ("open", "high", "low", "close")):
+                            values = ((df["open"] + df["high"] + df["low"] + df["close"]) / 4
+                                      ).astype(np.float32).to_numpy()
+                        else:
+                            values = df["close"].astype(np.float32).to_numpy()
                     else:
                         if field not in df.columns:
                             logger.warning(
@@ -123,14 +133,11 @@ class QlibDataWriter:
                     for local_i, global_i in enumerate(sym_idx):
                         arr[global_i] = values[local_i]
 
-                    arr = np.nan_to_num(arr, nan=0.0)
-
-                    # Qlib binary format: first float32 = start_index (calendar position),
-                    # then N float32 values (one per trading day in global calendar).
-                    # FileFeatureStorage reads: fp.read(4) → start_index, then data.
+                    # Detect first valid index before zeroing NaNs (NaN = not yet listed)
                     first_valid_idx = next(
-                        (i for i, v in enumerate(arr) if v != 0.0), 0
+                        (i for i, v in enumerate(arr) if not np.isnan(v)), 0
                     )
+                    arr = np.nan_to_num(arr, nan=0.0)
                     bin_path = feat_dir / f"{field}.day.bin"
                     with open(bin_path, "wb") as fh:
                         # Header: start_index as float32
