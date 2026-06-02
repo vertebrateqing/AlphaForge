@@ -57,6 +57,42 @@
 
 ---
 
+## Run 7 — mutation — label=5d — REVERT ❌
+- Sharpe: 1.214  Ann: +7.60%  MDD: -1.57%
+- 5日标签比2日差。结论：2日最优
+
+## Run 8 — mutation — label=1d — REVERT ❌ (语法错误)
+- Ref($close,0)是无效Qlib表达式，pipeline报错
+
+## Run 9 — mutation — topk=8 — REVERT ❌
+- Sharpe: 0.978  MDD: -2.93%. 极度集中增加风险
+- topk确认：8<10<**15**>20，15是全局最优
+
+## Run 10 — mutation — label=3d — REVERT ❌
+- Sharpe: 1.721. 3日标签仍不如2日
+- label确认：3d<2d**=best**<5d，2日是全局最优
+
+## Run 11 — crossover — lr=0.05 n_estimators=800 ⭐ 新最优
+- **Sharpe: 2.112**  Ann: **+11.83%**  MDD: **-1.52%**  IR: **0.906**
+- lr=0.05比lr=0.1提升显著。COMMIT ✅
+
+## Run 12 — mutation — lr=0.03 n_estimators=1200 — REVERT ❌
+- Sharpe: 2.030  Ann: +12.34%  IR: 0.929
+- 年化更高但Sharpe略降，Run11仍最优Sharpe
+
+## Run 13 — mutation — lr=0.05 num_leaves=127 — REVERT ❌
+- Sharpe: 2.112 (identical to Run11)
+- leaves对early_stopping不敏感，leaves=210/127等效
+
+## Run 14 — mutation — max_depth=6 — REVERT ❌
+- Sharpe: 1.282. depth必须=8
+
+## Run 15 — mutation — train_start=2016 — REVERT ❌
+- Sharpe: 1.307. 更多历史引入噪声，2018起最优
+
+## Run 16 — mutation — lambda_l1=20 l2=58 — REVERT ❌
+- Sharpe: 1.453. 强正则化(默认205/580)是最优
+
 ## 收敛结论
 
 6轮探索后确认 **Run 2 为全局最优**，已收敛：
