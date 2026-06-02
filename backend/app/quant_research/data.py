@@ -1,0 +1,259 @@
+"""Data layer: AkShare → Parquet cache → Qlib binary format.
+
+Functions
+---------
+fetch_bars(code, start, end)       — download/cache daily OHLCV from AkShare
+fetch_benchmark(start, end)        — download CSI300 index daily bars
+write_qlib_data(bars_dict, bench, qlib_dir)  — write Qlib binary files
+"""
+
+from __future__ import annotations
+
+import shutil
+import struct
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+import numpy as np
+import pandas as pd
+
+if TYPE_CHECKING:
+    pass
+
+# Parquet cache lives next to scripts/ so the pipeline reuses the same cache
+# whether invoked via scripts/run.py or directly.
+_SCRIPTS_DIR = Path(__file__).parent.parent.parent.parent / "scripts"
+CACHE_DIR = _SCRIPTS_DIR / ".cache"
+
+FIELDS = ["open", "high", "low", "close", "volume", "factor", "vwap"]
+
+
+# ──────────────────────────────────────────────────────────────────────────────
+# Symbol helpers
+# ──────────────────────────────────────────────────────────────────────────────
+
+def _sina_sym(code: str) -> str:
+    """Convert 6-digit A-share code to Sina/AkShare symbol (sh/sz prefix)."""
+    return f"sh{code}" if code.startswith(("6", "9")) else f"sz{code}"
+
+
+def to_qlib_sym(code: str) -> str:
+    """Convert 6-digit A-share code to Qlib CN symbol (SH/SZ prefix)."""
+    code = code.strip().upper()
+    if code.startswith(("SH", "SZ")):
+        return code
+    return f"SH{code}" if code.startswith(("6", "9")) else f"SZ{code}"
+
+
+# ──────────────────────────────────────────────────────────────────────────────
+# fetch_bars — copied from scripts/loop_runner.py (with vwap/factor columns added)
+# ──────────────────────────────────────────────────────────────────────────────
+
+def fetch_bars(symbol: str, start: str, end: str) -> pd.DataFrame:
+    """Fetch OHLCV from AkShare with local Parquet cache.
+
+    Returns a DataFrame with columns:
+        date, open, high, low, close, volume, factor, vwap
+    where factor=1.0 (prices are already qfq-adjusted) and
+    vwap = (open+high+low+close)/4 (approximation from OHLC).
+    """
+    CACHE_DIR.mkdir(parents=True, exist_ok=True)
+    cache = CACHE_DIR / f"{symbol}.parquet"
+
+    if cache.exists():
+        try:
+            df = pd.read_parquet(cache)
+            if not df.empty and str(df["date"].max()) >= end:
+                result = df[(df["date"] >= start) & (df["date"] <= end)].reset_index(drop=True)
+                return _add_derived_cols(result)
+        except Exception:
+            pass
+
+    import akshare as ak  # type: ignore[import]
+
+    try:
+        raw = ak.stock_zh_a_daily(symbol=_sina_sym(symbol), adjust="qfq").reset_index()
+    except Exception:
+        return pd.DataFrame()
+
+    if raw is None or raw.empty:
+        return pd.DataFrame()
+
+    raw["date"] = raw["date"].astype(str)
+    for c in ["open", "high", "low", "close", "volume", "amount"]:
+        if c not in raw.columns:
+            raw[c] = np.nan
+    df = (
+        raw[["date", "open", "high", "low", "close", "volume", "amount"]]
+        .sort_values("date")
+        .reset_index(drop=True)
+    )
+    try:
+        df.to_parquet(cache, index=False)
+    except Exception:
+        pass
+
+    result = df[(df["date"] >= start) & (df["date"] <= end)].reset_index(drop=True)
+    return _add_derived_cols(result)
+
+
+def _add_derived_cols(df: pd.DataFrame) -> pd.DataFrame:
+    """Add factor=1.0 and vwap=(o+h+l+c)/4 columns if not already present."""
+    if df.empty:
+        return df
+    df = df.copy()
+    if "factor" not in df.columns:
+        df["factor"] = 1.0
+    if "vwap" not in df.columns:
+        df["vwap"] = (df["open"] + df["high"] + df["low"] + df["close"]) / 4
+    return df
+
+
+# ──────────────────────────────────────────────────────────────────────────────
+# fetch_benchmark — CSI300 index daily bars
+# ──────────────────────────────────────────────────────────────────────────────
+
+def fetch_benchmark(start: str, end: str) -> pd.DataFrame:
+    """Fetch CSI300 (sh000300) daily bars from AkShare.
+
+    Returns a DataFrame with columns:
+        date, open, high, low, close, volume, factor, vwap
+    """
+    import akshare as ak  # type: ignore[import]
+
+    df300 = ak.stock_zh_index_daily(symbol="sh000300").reset_index()
+    df300["date"] = df300["date"].astype(str)
+    df300["factor"] = 1.0
+    df300 = df300.sort_values("date").reset_index(drop=True)
+
+    # Ensure standard OHLCV columns exist
+    for c in ["open", "high", "low", "close", "volume"]:
+        if c not in df300.columns:
+            df300[c] = np.nan
+    df300["vwap"] = (df300["open"] + df300["high"] + df300["low"] + df300["close"]) / 4
+
+    # Filter to requested date range
+    df300 = df300[(df300["date"] >= start) & (df300["date"] <= end)].reset_index(drop=True)
+    return df300
+
+
+# ──────────────────────────────────────────────────────────────────────────────
+# write_qlib_data — consolidated from run_pipeline_full.py
+# ──────────────────────────────────────────────────────────────────────────────
+
+def write_qlib_data(
+    bars_dict: dict[str, pd.DataFrame],
+    benchmark_df: pd.DataFrame,
+    qlib_dir: Path,
+) -> tuple[list[str], list[str]]:
+    """Write bars_dict + benchmark to Qlib binary format.
+
+    Rebuilds qlib_dir from scratch on every call (shutil.rmtree then mkdir).
+
+    Args:
+        bars_dict:    Mapping of 6-digit A-share code → DataFrame
+                      (columns: date, open, high, low, close, volume, factor, vwap)
+        benchmark_df: CSI300 index DataFrame (same columns)
+        qlib_dir:     Target directory (e.g. ~/.qlib/qlib_data/cn_data)
+
+    Returns:
+        (global_calendar, qlib_symbols)
+        global_calendar: sorted list of YYYY-MM-DD trading day strings
+        qlib_symbols:    list of Qlib instrument names (e.g. ["SH600519", ...])
+    """
+    # ── Step 1: Build global calendar (union of all dates) ────────────────
+    all_dates: set[str] = set()
+    for df in bars_dict.values():
+        all_dates.update(df["date"].astype(str))
+    all_dates.update(benchmark_df["date"].astype(str))
+    global_calendar = sorted(all_dates)
+
+    date_to_idx = {d: i for i, d in enumerate(global_calendar)}
+    n_days = len(global_calendar)
+
+    # ── Step 2: Rebuild qlib_dir from scratch ─────────────────────────────
+    if qlib_dir.exists():
+        shutil.rmtree(qlib_dir)
+    qlib_dir.mkdir(parents=True)
+
+    # ── Step 3: Write calendars/day.txt ──────────────────────────────────
+    (qlib_dir / "calendars").mkdir()
+    (qlib_dir / "calendars" / "day.txt").write_text(
+        "\n".join(global_calendar) + "\n"
+    )
+
+    # ── Step 4: Write features for each stock ────────────────────────────
+    inst_lines: list[str] = []
+    qlib_symbols: list[str] = []
+
+    for code, df in bars_dict.items():
+        qsym = to_qlib_sym(code)
+        dates = df["date"].astype(str).tolist()
+        _write_bin(qlib_dir / "features" / qsym.lower(), df, dates, date_to_idx, n_days)
+        inst_lines.append(f"{qsym}\t{dates[0]}\t{dates[-1]}")
+        qlib_symbols.append(qsym)
+
+    # ── Step 5: Write features for CSI300 benchmark ──────────────────────
+    dates300 = benchmark_df["date"].astype(str).tolist()
+    _write_bin(
+        qlib_dir / "features" / "sh000300",
+        benchmark_df,
+        dates300,
+        date_to_idx,
+        n_days,
+    )
+    inst_lines.append(f"SH000300\t{dates300[0]}\t{dates300[-1]}")
+
+    # ── Step 6: Write instruments/all.txt and instruments/custom.txt ──────
+    inst_dir = qlib_dir / "instruments"
+    inst_dir.mkdir()
+    (inst_dir / "all.txt").write_text("\n".join(inst_lines) + "\n")
+    stock_lines = [line for line in inst_lines if "SH000300" not in line]
+    (inst_dir / "custom.txt").write_text("\n".join(stock_lines) + "\n")
+
+    return global_calendar, qlib_symbols
+
+
+def _write_bin(
+    feat_dir: Path,
+    df: pd.DataFrame,
+    dates: list[str],
+    date_to_idx: dict[str, int],
+    n_days: int,
+) -> None:
+    """Write one symbol's feature directory in Qlib binary format.
+
+    File format per field:
+      - 1 float32  : start_index (first calendar day with actual data)
+      - N float32  : values from start_index to end of calendar
+    NaN-based start_index detection: first non-NaN value determines start.
+    """
+    feat_dir.mkdir(parents=True, exist_ok=True)
+
+    for field in FIELDS:
+        # L2 fix: initialize with NaN to distinguish "no data yet" from
+        # "legitimately zero" (e.g. volume=0 on suspension days).
+        arr = np.full(n_days, np.nan, dtype=np.float32)
+
+        if field == "vwap":
+            col = (
+                (df["open"] + df["high"] + df["low"] + df["close"]) / 4
+            ).astype(float).values
+        elif field == "factor":
+            col = np.ones(len(df), dtype=np.float32)
+        elif field in df.columns:
+            col = df[field].astype(float).values
+        else:
+            col = np.zeros(len(df), dtype=np.float32)
+
+        for i, d in enumerate(dates):
+            if d in date_to_idx:
+                arr[date_to_idx[d]] = col[i]
+
+        # Detect first day with actual data (NaN = stock not yet listed)
+        first = next((i for i, v in enumerate(arr) if not np.isnan(v)), 0)
+        arr = np.nan_to_num(arr, nan=0.0)
+
+        with open(feat_dir / f"{field}.day.bin", "wb") as fh:
+            fh.write(struct.pack("<f", float(first)))
+            fh.write(struct.pack(f"<{n_days - first}f", *arr[first:]))

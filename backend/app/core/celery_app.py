@@ -10,8 +10,6 @@ celery_app: Celery = Celery(
     backend=settings.celery_result_backend,
     include=[
         "app.tasks.data_tasks",
-        "app.tasks.backtest_tasks",
-        "app.tasks.research_tasks",
     ],
 )
 

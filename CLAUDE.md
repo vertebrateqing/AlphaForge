@@ -116,72 +116,56 @@ All production code is written to make a failing test pass.
 
 ## Auto-Research Loop
 
-The project includes a self-optimizing research loop in `scripts/`:
+The project includes a self-optimizing evolutionary research loop built on Qlib:
 
-- `scripts/config.json` — **single source of truth** for all tunable parameters
-- `scripts/loop_runner.py` — one complete iteration: data → train → backtest → metrics
-- `scripts/loop_history.jsonl` — append-only record of every run
+- `runs/current/config.json` — active run configuration (written before each run)
+- `runs/{run_id}/` — artifacts for each completed run: `config.json`, `metrics.json`, `report.md`, `stdout.log`
+- `runs/evolution_log.md` — human-readable record of every run and the current best config
 
 ### Running the loop
 
 ```bash
 # Single run
 cd /Users/liqing/Study/LLM/AlphaForge
-python3 scripts/loop_runner.py
-# Exit 0 = improved (Claude commits), Exit 1 = not improved (Claude reverts config.json)
+MLFLOW_ALLOW_FILE_STORE=true python scripts/run.py --config runs/current/config.json
 
-# Supervised loop (Claude drives)
-/auto-research
+# Supervised evolutionary loop (Claude drives)
+/alpha-research
 ```
 
-### All tunable parameters (in config.json)
+### RunConfig fields (runs/current/config.json)
 
-**`data`**
-- `forward_days` (int, 1-20): prediction horizon in trading days
+| Field | Type | Description |
+|-------|------|-------------|
+| `run_id` | string | `YYYYMMDDTHHMMSSZ_iterN` |
+| `phase` | string | `original`, `mutation`, or `crossover` |
+| `hypothesis` | string | One-line description of what is being tested |
+| `universe` | string | `csi300` |
+| `train_start` | date | Training window start (e.g. `"2018-01-01"`) |
+| `train_end` | date | Fixed: `"2023-11-30"` |
+| `valid_start` | date | Fixed: `"2023-12-01"` |
+| `valid_end` | date | Fixed: `"2024-05-31"` |
+| `test_start` | date | Fixed: `"2024-12-01"` |
+| `test_end` | date | Fixed: `"2025-05-31"` |
+| `topk` | int | Number of stocks to hold (5–50) |
+| `n_drop` | int | Max stocks replaced per rebalance (1–10) |
+| `label_expr` | string | Qlib label expression (prediction target) |
+| `account` | int | Initial capital (default 10,000,000) |
+| `model_params` | object | LightGBM hyperparameters |
 
-**`factors`** — each factor has:
-- `weight` (float, 0.0-5.0): relative importance in factor score
-- `direction` (+1/-1): whether higher value is better
+### Tunable search dimensions
 
-Available factor names (40+, all computable from OHLCV):
-- **Momentum**: `momentum_1d/5d/10d/20d/60d/120d`
-- **Reversal**: `reversal_1d`, `reversal_5d`
-- **Volatility**: `volatility_5d/20d/60d`, `downside_vol_20d`
-- **RSI**: `rsi_6`, `rsi_14`, `rsi_26`
-- **MACD**: `macd_signal`, `macd_hist`
-- **Bollinger**: `bollinger_pct`, `bollinger_width`
-- **ATR**: `atr_14`
-- **MA ratios**: `price_to_ma5/10/20/60`, `ma5_to_ma20`, `ma20_to_ma60`
-- **Volume**: `volume_ratio_5d/10d`, `turnover_proxy`, `volume_momentum`, `price_volume_corr`
-- **Structure**: `high_low_range_5d/20d`, `close_to_high_20d`, `close_to_low_20d`, `gap_up`
-- **Auto-mined composites**: `auto_log_momentum_20d`, `auto_rank_rsi_14`, `auto_mom_vol_ratio`, `auto_vol_trend`, `auto_price_accel`, `auto_volume_surprise`
+- **topk**: 5, 8, 10, 12, 15, 20, 25, 30, 50
+- **n_drop**: 1, 2, 3, 4, 5, 7, 10
+- **learning_rate**: 0.01, 0.03, 0.05, 0.07, 0.1
+- **n_estimators**: 200, 500, 800, 1000, 1500
+- **label_expr**: 2d / 5d / 10d forward return
+- **train_start**: 2016, 2017, 2018, 2019, 2020
 
-**`auto_factor_mining`** (optional block in config.json):
-- `enabled` (bool): when true, Step 2.5 computes IC for all factors and overwrites `factors` with top-N
-- `top_n` (int, 8-20): how many factors to auto-select
+### Factors
 
-**`model`**
-- `type` ("lightgbm" | "xgboost"): model architecture
-- `hybrid_alpha` (float, 0.0-1.0): weight of ML score vs factor score (0=pure factor, 1=pure ML)
-- `hyperparams.n_estimators` (int, 50-500)
-- `hyperparams.learning_rate` (float, 0.01-0.3)
-- `hyperparams.max_depth` (int, 3-10)
-- `hyperparams.num_leaves` (int, 15-127)
-- `hyperparams.colsample_bytree` (float, 0.5-1.0)
-- `hyperparams.subsample` (float, 0.5-1.0)
-- `hyperparams.min_child_samples` (int, 5-50)
+All factors are Qlib Alpha158 (158 price/volume features). No manual factor engineering required — the pipeline uses Alpha158 directly.
 
-**`selection`**
-- `top_n` (int, 5-20): number of stocks to select
-- `weight_scheme` ("equal" | "score_proportional")
-- `filter.min_price`, `filter.min_turnover_million`, `filter.max_recent_return_5d`
+### Model
 
-**`backtest`**
-- `start_date`, `end_date`: backtest window
-- `commission_rate` (float): transaction cost
-- `slippage` (float): price impact
-
-**`objective`**
-- `score_formula`: Python expression using `sharpe_ratio`, `annualized_return`, `max_drawdown`
-- `constraints.max_drawdown_floor`: minimum acceptable drawdown (e.g. -0.25)
-- `constraints.min_annualized_return`: minimum acceptable annual return
+Qlib `LGBModel` (LightGBM). Strategy: `TopkDropoutStrategy` with T+1 rules, `deal_price="open"`.
