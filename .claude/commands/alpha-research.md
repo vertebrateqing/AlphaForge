@@ -1,277 +1,245 @@
-Run one iteration of the AlphaForge evolutionary factor discovery loop.
+Run ONE iteration of the AlphaForge 24h non-stop factor mining loop.
 
-This skill drives the full QuantaAlpha-style pipeline:
-  Original → Mutation → Crossover → validate with Qlib Alpha158 + LGBModel + TopkDropout → commit or revert
-
----
-
-## Your role
-
-You are a quantitative researcher running an evolutionary factor mining loop over the CSI300 (300-stock universe). Each invocation completes ONE full iteration:
-
-1. **Read state** — understand history, current phase, best factors found so far
-2. **Decide next experiment** — choose phase (Original / Mutation / Crossover) and set parameters
-3. **Prepare data** — sync 300 stocks via AkShare, write Qlib binary format
-4. **Run pipeline** — execute `scripts/run_pipeline_full.py` with current config
-5. **Evaluate** — read IC / RankIC / Sharpe / IR from output
-6. **Commit or revert** — git commit if improved, else revert factor config
-7. **Update log** — append result to `scripts/alpha_research_log.md`
+**Do NOT stop unless explicitly told to.** After each iteration, immediately plan and execute the next one. The loop runs continuously.
 
 ---
 
-## Step 1: Read state
+## Role
 
-Read these files:
-- `scripts/alpha_research_log.md` — history of all evolution runs, best IC so far
-- `scripts/alpha_research_config.json` — current factor set and phase
+You are a quantitative researcher driving a 24h evolutionary factor search over CSI300.
+Each invocation = one complete experiment: configure → run → evaluate → commit/revert → log → immediately plan next.
 
-If `alpha_research_log.md` does not exist, this is **Run 1 (Original phase)** — start fresh.
-
-From history extract:
-- Current phase (original / mutation / crossover)
-- Best RankIC achieved and which factors produced it
-- Which factor combinations have already been tried
-- Trend: improving, plateauing, or oscillating
+**Never declare convergence. Always find the next experiment to try.**
 
 ---
 
-## Step 2: Decide next experiment
+## Current best (seed state)
 
-### Phase rules (follow QuantaAlpha's Original → Mutation → Crossover cycle)
+Read `scripts/alpha_research_log.md` first. If empty, start from scratch.
 
-**ORIGINAL phase** (runs 1–3): Explore 3 independent research directions in parallel.
-Pick a seed hypothesis from this list (one per run, do not repeat):
-- Direction 0: "Price momentum and trend continuation (ROC, MA ratios)"
-- Direction 1: "Volume and liquidity signals (volume ratio, price-volume correlation)"
-- Direction 2: "Volatility and mean reversion (volatility, RSI, Bollinger)"
+Baseline to beat (Run 2):
+- ann=+10.70%, mdd=-1.57%, sharpe=2.039, IR=0.840
+- Config: topk=15, n_drop=3, train=2018~2023.11, valid=2023.12~2024.05
 
-**MUTATION phase** (runs 4–6): Take the best Original trajectory and generate an **orthogonal** variant.
-- The new factors must have low expected correlation with parent factors
-- Examples: if parent used momentum → mutate toward volume-efficiency; if parent used RSI → mutate toward regression factors (BETA, RSQR)
+---
 
-**CROSSOVER phase** (runs 7+): Combine the two best-performing trajectories.
-- Fuse complementary strengths: e.g., momentum direction (from traj A) × volume confirmation (from traj B)
-- Create a hybrid factor set that captures both signals
+## Search space (all dimensions to explore)
 
-After crossover, restart with Mutation on the crossover result if IC has not plateaued.
+Pick ONE unexplored combination per iteration. Track what has been tried in the log.
 
-### Factor selection rules
+### A. topk (持仓数)
+Values to try: 5, 8, 10, 12, 15✓, 18, 20✓, 25, 30✓
 
-Each run selects 8–16 factors from this universe (all computable from OHLCV):
+### B. n_drop (每轮换出上限)
+Values to try: 1, 2, 3✓, 4, 5✓, 7, 10
 
-**Momentum:** `ROC5`, `ROC10`, `ROC20`, `ROC60`, `MA5`, `MA10`, `MA20`, `MA60`, `momentum_12_1m`
-**Volatility:** `STD5`, `STD20`, `STD60`, `BETA20`, `RSQR20`, `downside_vol_20d`
-**Technical:** `RSV5`, `RSV10`, `RSV20`, `IMAX20`, `IMIN20`, `CORR20`, `CORD20`
-**Candle:** `KMID`, `KLEN`, `KUP`, `KLOW`, `KSFT`
-**Volume:** `VMA5`, `VMA20`, `VSTD20`, `WVMA5`, `VSUMP5`, `VSUMN5`, `VSUMD5`
-**Direction:** `CNTP20`, `CNTN20`, `SUMP20`, `SUMN20`
-**Quantile:** `QTLU20`, `QTLD20`, `MAX20`, `MIN20`
+### C. forward_days (标签预测天数) — label in Alpha158
+Default is 2 (Ref($close,-2)/Ref($close,-1)-1).
+Override by changing `label_expr` in config:
+- 1d: `"Ref($close,-1)/Ref($close,0)-1"` — 次日收益
+- 2d: `"Ref($close,-2)/Ref($close,-1)-1"` ✓ default
+- 5d: `"Ref($close,-5)/Ref($close,-1)-1"` — 周收益
+- 10d: `"Ref($close,-10)/Ref($close,-1)-1"` — 双周收益
 
-These are the exact Qlib Alpha158 factor names — they will be computed by `Alpha158` DataHandler automatically.
+### D. train window (训练期起始年份)
+Values to try: 2016, 2017, 2018✓, 2019, 2020, 2021✓
 
-### What to write in alpha_research_config.json
+### E. valid window (验证期)
+Values to try:
+- 2023-06~2023-11
+- 2023-12~2024-05 ✓ (Run2 best)
+- 2024-01~2024-06
+- 2024-03~2024-08
+- 2024-06~2024-11 ✓ (Run6, worse)
 
+### F. model hyperparams
+Combinations to try (change max 2 at once):
+- learning_rate: 0.05, 0.1✓, 0.15, 0.2
+- num_leaves: 31, 63✓, 127, 210✓, 300
+- max_depth: 5, 6✓, 7, 8✓
+- min_child_samples: 20, 50, 100✓, 200
+
+### G. label_expr alternatives
+- `"Ref($close,-2)/Ref($close,-1)-1"` ✓ default
+- `"Ref($close,-3)/Ref($close,-1)-1"` — 3日
+- `"Ref($close,-5)/Ref($close,-1)-1"` — 5日
+- `"Ref($close,-10)/Ref($close,-1)-1"` — 10日
+
+### H. topk + n_drop combinations (joint search)
+Best found so far: topk=15, n_drop=3
+Try: (12,2), (12,3), (15,2), (15,4), (18,3), (18,4), (20,3), (20,4)
+
+---
+
+## Iteration algorithm
+
+### Step 1: Read state
+```
+Read scripts/alpha_research_log.md
+```
+Extract:
+- Best sharpe so far and its full config
+- Complete list of all (topk, n_drop, train_start, valid_start, label_expr, lr, num_leaves) tried
+- Current iteration count
+
+### Step 2: Pick next experiment
+
+Use this priority:
+1. If fewer than 5 runs total → try unexplored `label_expr` values (forward_days is most impactful)
+2. If no `topk` < 15 has been tried → try topk=8, 10, 12
+3. If label_expr and topk explored → try joint (topk, n_drop) combinations
+4. After 15 runs → explore learning_rate and num_leaves
+5. After 25 runs → explore train window start year
+6. After 35 runs → explore valid window slides
+7. Always → if a dimension shows improvement trend, continue in that direction
+
+**Never repeat an exact config that has been run before.**
+
+Write a 1-sentence reasoning: "Trying X because Y showed improvement / Z hasn't been explored yet"
+
+### Step 3: Update config
+
+Edit `scripts/alpha_research_config.json`:
 ```json
 {
   "run_id": "<YYYYMMDDTHHMMSSZ>",
   "phase": "original|mutation|crossover",
-  "direction": 0,
-  "hypothesis": "<concise testable hypothesis>",
-  "reasoning": "<why these factors should predict returns>",
-  "parent_run_ids": [],
+  "direction": <0|1|2>,
+  "hypothesis": "<one line>",
+  "reasoning": "<why this is the next logical step>",
+  "parent_run_ids": ["<best_run_id>"],
   "universe": "csi300",
-  "train_start": "2018-01-01",
-  "train_end": "2021-12-31",
-  "valid_start": "2022-01-01",
-  "valid_end": "2022-12-31",
-  "test_start": "2023-01-01",
-  "test_end": "2024-06-30",
-  "topk": 30,
-  "n_drop": 5,
+  "universe_codes": [],
+  "train_start": "<YYYY-MM-DD>",
+  "train_end": "2023-11-30",
+  "valid_start": "<YYYY-MM-DD>",
+  "valid_end": "<YYYY-MM-DD>",
+  "test_start": "2024-12-01",
+  "test_end": "2025-05-31",
+  "topk": <int>,
+  "n_drop": <int>,
+  "label_expr": "<qlib expression>",
   "model_params": {
     "n_estimators": 500,
-    "learning_rate": 0.1,
-    "num_leaves": 210
+    "learning_rate": <float>,
+    "max_depth": <int>,
+    "num_leaves": <int>,
+    "colsample_bytree": 0.8879,
+    "subsample": 0.8789,
+    "lambda_l1": 205.6999,
+    "lambda_l2": 580.9768,
+    "num_threads": 4,
+    "seed": 42,
+    "early_stopping_rounds": 50,
+    "min_child_samples": <int>
+  },
+  "objective": {
+    "target_rank_ic": 0.06,
+    "target_ir": 0.8,
+    "max_iterations": 999,
+    "min_rank_ic_to_commit": 0.01,
+    "max_drawdown_floor": -0.30
   }
 }
 ```
 
-Note: factor selection happens **automatically** via the full `Alpha158` DataHandler (158 factors). The model learns which factors matter via LightGBM feature importance. You do NOT need to pre-select factors — Alpha158 includes all of them. What you control is the **hypothesis and universe**.
-
----
-
-## Step 3: Prepare and run pipeline
-
-### 3a. Fetch CSI300 stock list and data
-
-```bash
-cd /Users/liqing/Study/LLM/AlphaForge
-python3 - << 'EOF'
-import sys; sys.path.insert(0, 'backend'); sys.path.insert(0, 'scripts')
-import akshare as ak, json
-from pathlib import Path
-
-# Get CSI300 constituents
-df = ak.index_stock_cons_weight_csindex(symbol="000300")
-codes = df["成分券代码"].astype(str).str.zfill(6).tolist()
-print(f"CSI300: {len(codes)} stocks")
-
-# Save to config
-cfg = json.loads(Path("scripts/alpha_research_config.json").read_text())
-cfg["universe_codes"] = codes
-Path("scripts/alpha_research_config.json").write_text(json.dumps(cfg, indent=2, ensure_ascii=False))
-print("Universe saved")
-EOF
+**Important**: `label_expr` support requires updating `run_pipeline_full.py` if the field is new.
+Check if `_ar_cfg.get("label_expr")` is used in the script. If not, patch it:
+```python
+# In the Alpha158 handler instantiation, look for label= parameter
+# and replace the default with:
+LABEL_EXPR = _ar_cfg.get("label_expr", "Ref($close,-2)/Ref($close,-1)-1")
 ```
 
-### 3b. Run the full pipeline
+### Step 4: Run pipeline
 
 ```bash
 cd /Users/liqing/Study/LLM/AlphaForge
-MLFLOW_ALLOW_FILE_STORE=true python scripts/run_pipeline_full.py \
+ALPHAFORGE_UNIVERSE=csi300 MLFLOW_ALLOW_FILE_STORE=true \
+  python scripts/run_pipeline_full.py \
   --config scripts/alpha_research_config.json \
-  2>&1 | tee /tmp/alphaforge_run_$(date +%Y%m%dT%H%M%S).log
+  2>&1 | tee /tmp/ar_run_$(date +%Y%m%dT%H%M%S).log
 ```
 
-**Important**: `run_pipeline_full.py` currently uses a hardcoded 20-stock universe. Before running, patch it to use the CSI300 list from `alpha_research_config.json`:
+Wait for completion. Extract from stdout:
+- 年化收益率
+- 最大回撤
+- 夏普比率
+- 信息比率
+- 年化超额收益
 
-```bash
-cd /Users/liqing/Study/LLM/AlphaForge
-python3 - << 'EOF'
-import sys, json; sys.path.insert(0, 'backend'); sys.path.insert(0, 'scripts')
-from pathlib import Path
+### Step 5: Commit or revert
 
-cfg = json.loads(Path("scripts/alpha_research_config.json").read_text())
-codes = cfg.get("universe_codes", [])
-if codes:
-    print(f"Universe: {len(codes)} stocks loaded from config")
-else:
-    import akshare as ak
-    df = ak.index_stock_cons_weight_csindex(symbol="000300")
-    codes = df["成分券代码"].astype(str).str.zfill(6).tolist()
-    print(f"Universe: {len(codes)} CSI300 stocks fetched")
-
-# Run pipeline with this universe
-from loop_runner import fetch_bars
-import struct, shutil, numpy as np, pandas as pd
-from app.research.qlib_data_writer import QlibDataWriter
-from pathlib import Path as P
-import akshare as ak as _ak
-
-# Fetch bars for all stocks
-bars = {}
-for i, code in enumerate(codes):
-    from loop_runner import fetch_bars
-    df = fetch_bars(code, "2016-01-01", "2024-12-31")
-    if not df.empty and len(df) >= 200:
-        bars[code] = df
-    if (i+1) % 50 == 0:
-        print(f"  Loaded {len(bars)}/{i+1} stocks...")
-
-print(f"Total: {len(bars)} stocks with sufficient data")
-
-# Write Qlib data
-# (reuse the same write logic as run_pipeline_full.py)
-exec(open("scripts/run_pipeline_full.py").read().split("if __name__")[1].split("PIPELINE_START")[0])
-EOF
-```
-
-**Simpler approach** — directly pass universe via environment variable:
-
-```bash
-cd /Users/liqing/Study/LLM/AlphaForge
-MLFLOW_ALLOW_FILE_STORE=true \
-ALPHAFORGE_UNIVERSE=csi300 \
-python scripts/run_pipeline_full.py
-```
-
-The script will read `ALPHAFORGE_UNIVERSE=csi300` and auto-fetch the full 300-stock list.
-
----
-
-## Step 4: Read and evaluate results
-
-After the run, extract these metrics from stdout/log:
-
-| Metric | Threshold | Meaning |
-|--------|-----------|---------|
-| RankIC | > 0.03 | Factor has predictive power |
-| ICIR | > 0.3 | Signal is stable |
-| Ann excess return | > 5% | Economically meaningful |
-| Information Ratio | > 0.5 | Risk-adjusted outperformance |
-| Max drawdown | > -25% | Risk acceptable |
-
-**Verdict:**
-- All thresholds met → **COMMIT** + record as "strong" trajectory
-- IC > 0.03 but IR < 0.5 → **COMMIT** as "moderate", explore mutation
-- IC < 0.01 → **REVERT**, hypothesis not supported, try orthogonal direction
-- MaxDD < -25% → **REVERT**, reduce topk or tighten filters
-
----
-
-## Step 5: Commit or revert
-
-**If improved (IC > best so far AND constraints pass):**
+**Beat best sharpe?**
 ```bash
 git add scripts/alpha_research_config.json scripts/alpha_research_log.md
-git commit -m "alpha-research [PHASE]: RankIC=X.XXX IR=X.XX ann_exc=+X.X% [run-id]
-
-Hypothesis: <one line>
-Phase: original|mutation|crossover
-Universe: CSI300 (300 stocks)
-Best factors by importance: <top 5 from LightGBM>"
+git commit -m "alpha-research [iter N]: sharpe=X.XXX ann=+X.X% mdd=-X.X% IR=X.XXX | <what changed>"
 ```
 
-**If no improvement:**
+**Worse?**
 ```bash
 git checkout scripts/alpha_research_config.json
 ```
 
----
-
-## Step 6: Update evolution log
+### Step 6: Update log
 
 Append to `scripts/alpha_research_log.md`:
-
-```markdown
-## Run {N} — {phase} — {run_id}
-- **Hypothesis**: {hypothesis}
-- **RankIC**: {rank_ic:.4f}  ICIR: {ic_ir:.3f}
-- **Ann excess**: {ann_exc:+.1%}  IR: {ir:.3f}  MaxDD: {mdd:.1%}
+```
+## Run N — <phase> — <run_id>
+- **Config**: topk=X n_drop=X train_start=YYYY label=X lr=X.X leaves=X
+- **Ann**: +X.X%  MaxDD: -X.X%  Sharpe: X.XXX  IR: X.XXX
+- **vs best**: +/-X.X% sharpe
 - **Decision**: COMMIT ✅ / REVERT ❌
-- **Top factors** (by LightGBM importance): {top5}
-- **Next**: {what_to_try_next}
+- **Note**: <one sentence what this tells us>
 ```
+
+### Step 7: Report + immediately continue
+
+Output summary:
+```
+## Iteration N complete
+
+Config: topk=X n_drop=X train=YYYY~ label=Xd lr=X leaves=X
+Result: ann=+X.X% mdd=-X.X% sharpe=X.XXX IR=X.XXX
+Decision: COMMIT/REVERT
+Best so far: sharpe=X.XXX (Run N)
+
+Next: <what I will try in the next iteration and why>
+```
+
+**Then immediately plan and execute the next iteration without waiting.**
 
 ---
 
-## Step 7: Report summary
+## Rules
 
-Output:
-```
-## Alpha-Research Iteration {N} — {PHASE}
-
-**Hypothesis**: {one line}
-**Changed**: {what was different from parent}
-
-**Results**:
-  RankIC = {:.4f}  (best so far: {:.4f})
-  Ann excess = {:+.1%}  IR = {:.3f}  MaxDD = {:.1%}
-
-**Decision**: COMMIT / REVERT
-**Reason**: {why}
-
-**Next iteration**: {concrete plan — which phase, which direction, what factors}
-```
+- **Never stop.** Always run the next iteration.
+- **Never repeat** an exact config already in the log.
+- **Only modify** `scripts/alpha_research_config.json` — never touch Python source files.
+- Max drawdown floor is -30% (relaxed from -25% to allow more exploration).
+- test_start/test_end are FIXED: 2024-12-01 ~ 2025-05-31. Never change these.
+- Pipeline takes ~90 seconds per run. Do not timeout.
+- If pipeline errors, revert config, note the error in log, try a different config.
 
 ---
 
-## Constraints
+## label_expr patch (do this once if needed)
 
-- **Never modify** `run_pipeline_full.py`, `backend/`, or any test files
-- **Only modify** `scripts/alpha_research_config.json`
-- Each run uses the **full CSI300 universe** (300 stocks) — do not reduce to save time
-- Minimum 3 Original runs before entering Mutation phase
-- Minimum 2 Mutation runs before Crossover
-- Stop when RankIC > 0.06 AND IR > 0.8 (strong signal found) OR after 15 iterations (plateau)
-- The pipeline takes 5–15 minutes per run on 300 stocks (data cached after first run)
+If `label_expr` key is not yet read by `run_pipeline_full.py`, apply this patch once:
+
+Find in `run_pipeline_full.py` the Alpha158 instantiation and add:
+```python
+_label = _ar_cfg.get("label_expr", "Ref($close,-2)/Ref($close,-1)-1")
+handler = Alpha158(
+    instruments="custom",
+    ...
+    learn_processors=[
+        ...
+        {"class": "DropnaLabel"},
+        {"class": "CSRankNorm", "kwargs": {"fields_group": "feature"}},
+        {"class": "CSRankNorm", "kwargs": {"fields_group": "label"}},
+    ],
+    infer_processors=[...],
+    label=[_label],   # ← ADD THIS
+)
+```

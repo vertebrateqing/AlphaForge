@@ -288,10 +288,13 @@ if __name__ == "__main__":
 
     section("阶段 3 / 8 — Alpha158 因子矩阵计算（158个价量因子）")
 
+    # label_expr 可由 alpha_research_config.json 覆盖，默认 T+1 后第2日收益
+    LABEL_EXPR = _ar_cfg.get("label_expr", "Ref($close,-2)/Ref($close,-1)-1")
+
     step("3.1  实例化 Alpha158 DataHandler + 预处理器")
     log("  学习集预处理: Fillna → ProcessInf → DropnaLabel → CSRankNorm(特征) → CSRankNorm(标签)")
     log("  推理集预处理: Fillna → ProcessInf → CSRankNorm(特征) → CSRankNorm(标签)")
-    log("  标签定义: Ref($close,-2)/Ref($close,-1)-1  （T+1 后第2日收益，符合A股T+1规则）")
+    log(f"  标签定义: {LABEL_EXPR}")
 
     learn_proc = [
         {"class": "Fillna",     "kwargs": {"fields_group": "feature"}},
@@ -316,6 +319,7 @@ if __name__ == "__main__":
         fit_end_time=TRAIN_END,
         learn_processors=learn_proc,
         infer_processors=infer_proc,
+        label=[LABEL_EXPR],
     )
     log(f"  ✅ Alpha158 Handler 初始化完成  耗时 {time.time()-t1:.1f}s")
 
