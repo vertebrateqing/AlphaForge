@@ -138,6 +138,96 @@ def fetch_benchmark(start: str, end: str) -> pd.DataFrame:
 
 
 # ──────────────────────────────────────────────────────────────────────────────
+# Risk-control filters (P0: hard exclusions)
+# ──────────────────────────────────────────────────────────────────────────────
+
+def get_st_symbols() -> set[str]:
+    """Fetch current ST/ST* A-share symbols from AkShare.
+
+    Returns a set of 6-digit codes (e.g. {"000001", "600000"}).
+    Returns empty set on failure (non-fatal: just skip the filter).
+    """
+    import akshare as ak
+    try:
+        df = ak.stock_zh_a_st_em()
+        # AkShare returns DataFrame with column '代码' (6-digit code)
+        codes = df["代码"].astype(str).str.zfill(6).tolist()
+        return set(codes)
+    except Exception as exc:
+        import logging
+        logging.getLogger(__name__).warning("ST list fetch failed (%s) — skipping ST filter", exc)
+        return set()
+
+
+def filter_tradeable_universe(
+    bars_dict: dict[str, pd.DataFrame],
+    filter_st: bool = True,
+    filter_suspended: bool = True,
+    filter_new_listing: bool = True,
+    min_price: float = 1.0,
+    min_avg_volume_m: float = 50.0,
+    suspended_days: int = 3,
+    new_listing_days: int = 60,
+) -> tuple[dict[str, pd.DataFrame], dict[str, list[str]]]:
+    """Filter bars_dict to remove untradeable stocks.
+
+    Returns:
+        (filtered_bars_dict, exclusion_log)
+        exclusion_log maps reason → list of excluded codes
+    """
+    exclusions: dict[str, list[str]] = {
+        "st": [], "suspended": [], "new_listing": [],
+        "min_price": [], "low_volume": [],
+    }
+
+    # Fetch ST list once (do it only if filter_st=True)
+    st_set: set[str] = get_st_symbols() if filter_st else set()
+
+    filtered: dict[str, pd.DataFrame] = {}
+    for code, df in bars_dict.items():
+        if df.empty:
+            continue
+
+        # P0-1: ST filter
+        if filter_st and code in st_set:
+            exclusions["st"].append(code)
+            continue
+
+        # P0-2: Suspension filter — last N days all have volume=0
+        if filter_suspended:
+            recent = df.tail(suspended_days)
+            if len(recent) >= suspended_days and (recent["volume"].fillna(0) == 0).all():
+                exclusions["suspended"].append(code)
+                continue
+
+        # P0-3: New listing filter — data spans < new_listing_days trading days
+        if filter_new_listing and len(df) < new_listing_days:
+            exclusions["new_listing"].append(code)
+            continue
+
+        # P0-4: Minimum price filter (most recent close)
+        last_close = float(df["close"].iloc[-1]) if "close" in df.columns else 0.0
+        if min_price > 0 and last_close < min_price:
+            exclusions["min_price"].append(code)
+            continue
+
+        # P0-5: Minimum liquidity filter
+        # volume in shares; estimate turnover in million yuan using close price
+        if min_avg_volume_m > 0 and "volume" in df.columns:
+            recent_vol = df.tail(20)
+            avg_amount_m = (
+                float((recent_vol["volume"] * recent_vol["close"]).mean()) / 1e6
+            )
+            if avg_amount_m < min_avg_volume_m:
+                exclusions["low_volume"].append(code)
+                continue
+
+        filtered[code] = df
+
+    return filtered, exclusions
+
+
+# ──────────────────────────────────────────────────────────────────────────────
 # write_qlib_data — consolidated from run_pipeline_full.py
 # ──────────────────────────────────────────────────────────────────────────────
 

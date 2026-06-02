@@ -20,7 +20,7 @@ import numpy as np
 import pandas as pd
 
 from app.quant_research.config import RunConfig
-from app.quant_research.data import fetch_bars, fetch_benchmark, write_qlib_data, to_qlib_sym
+from app.quant_research.data import fetch_bars, fetch_benchmark, write_qlib_data, to_qlib_sym, filter_tradeable_universe
 from app.quant_research.report import build_report
 
 # Root of the repository (two levels above backend/)
@@ -134,6 +134,22 @@ def run(config: RunConfig) -> dict[str, Any]:
             _log(f"    {code}: 数据不足（{len(df)} 条）")
 
     _log(f"  共加载 {len(bars_dict)}/{len(universe_raw)} 只  耗时 {time.time()-t1:.1f}s")
+
+    # ── P0: Filter untradeable stocks ─────────────────────────────────────
+    if config.filter_st or config.filter_suspended or config.filter_new_listing:
+        bars_dict, excl = filter_tradeable_universe(
+            bars_dict,
+            filter_st=config.filter_st,
+            filter_suspended=config.filter_suspended,
+            filter_new_listing=config.filter_new_listing,
+            min_price=config.min_price,
+            min_avg_volume_m=config.min_avg_volume_m,
+        )
+        total_excl = sum(len(v) for v in excl.values())
+        _log(f"  P0 过滤: 剩余 {len(bars_dict)} 只（排除 {total_excl} 只）")
+        for reason, codes in excl.items():
+            if codes:
+                _log(f"    {reason}: {len(codes)} 只 → {codes[:5]}{'...' if len(codes)>5 else ''}")
 
     if not bars_dict:
         raise RuntimeError("No valid stock data loaded — cannot proceed.")
@@ -307,10 +323,19 @@ def run(config: RunConfig) -> dict[str, Any]:
         "min_cost":        5,
     }
 
+    # ── P1: Position cap — ensure single stock weight ≤ max_single_position ──
+    effective_topk = config.topk
+    if config.max_single_position > 0:
+        min_topk_for_cap = int(np.ceil(1.0 / config.max_single_position))
+        if effective_topk < min_topk_for_cap:
+            _log(f"  P1 仓位上限: topk {effective_topk} → {min_topk_for_cap} "
+                 f"(满足单股 ≤ {config.max_single_position:.0%} 约束)")
+            effective_topk = min_topk_for_cap
+
     _step("6.1  回测配置")
     _log(f"  回测期间  : {config.test_start} ~ {config.test_end}")
     _log(f"  初始资金  : {config.account:,} 元")
-    _log(f"  持仓上限  : Top {config.topk} 只")
+    _log(f"  持仓上限  : Top {effective_topk} 只")
     _log(f"  每期换出  : 最多 {config.n_drop} 只")
     _log(f"  成交价格  : 次日开盘价（T+1）")
 
@@ -328,7 +353,7 @@ def run(config: RunConfig) -> dict[str, Any]:
                 "module_path": "qlib.contrib.strategy.signal_strategy",
                 "kwargs": {
                     "signal": pred,
-                    "topk":   config.topk,
+                    "topk":   effective_topk,
                     "n_drop": config.n_drop,
                 },
             },

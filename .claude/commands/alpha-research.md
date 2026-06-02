@@ -1,207 +1,317 @@
-Run ONE iteration of the AlphaForge evolutionary factor search loop.
+Implement ONE iteration of the AlphaForge / QuantAlpha evolutionary factor discovery loop, then immediately start the next.
 
-**Do NOT stop unless explicitly told to.** After each iteration, immediately plan and execute the next one. The loop runs continuously.
+**Never stop unless explicitly told to.**
 
 ---
 
-## Role
+## Your Role
 
-You are a quantitative researcher driving a non-stop evolutionary search over CSI300 using Qlib Alpha158 factors and LightGBM.
-Each invocation = one complete experiment: configure → run → evaluate → commit/revert → log → immediately plan next.
+You are the **LLM component** of QuantAlpha's pipeline — the hypothesis generator and factor expression designer. Python handles computation; you provide the intelligence.
 
-**Never declare convergence. Always find the next experiment to try.**
+QuantAlpha's actual flow (from their source code):
+```
+factor_propose → factor_construct → factor_calculate → factor_backtest → feedback → repeat
+     (you)            (you)           (eval_factors.py)   (run.py, periodic)  (you)
+```
 
 ---
 
 ## Step 1: Read state
 
-Read `runs/evolution_log.md`. If the file does not exist, create it with this content:
+Read the following files (create if missing):
 
+**`runs/evolution_log.md`** — if missing, create:
 ```markdown
-# AlphaForge Evolution Log
+# AlphaForge Factor Evolution Log
 
-## Best Config
-- Sharpe: N/A | No runs yet
+## Best Full Backtest
+- Sharpe: N/A | No full backtests yet
+
+## Factor Library Summary
+- Total accepted factors: 0
 
 ---
 ```
 
-From the log, extract:
-- Best sharpe so far and its full config (topk, n_drop, lr, n_estimators, label, train_start)
-- Complete list of all configs already tried (never repeat an exact combination)
-- Current iteration count N
+**`runs/factor_library.json`** — if missing, note "library empty".
+
+**`runs/current/config.json`** — if missing, you must bootstrap (see Bootstrap section).
+
+From these, extract:
+- Iteration count N (count `## Iter` entries in log)
+- Current phase: `original` / `mutation` / `crossover`
+- Number of factors in library with |RankICIR| ≥ 0.3
+- Best factors from library (by |RankICIR|) and their expressions
+- Whether a full backtest has been run yet
+- Last rejected hypothesis (to avoid repeating)
 
 ---
 
-## Step 2: Pick next experiment
+## Bootstrap (first run only)
 
-Search space (all dimensions):
+If `runs/current/config.json` does not exist OR `universe_codes` is empty:
 
-**topk** (持仓数): 5, 8, 10, 12, 15, 20, 25, 30, 50
-**n_drop** (每轮换出上限): 1, 2, 3, 4, 5, 7, 10
-**learning_rate**: 0.01, 0.03, 0.05, 0.07, 0.1
-**n_estimators**: 200, 500, 800, 1000, 1500
-**label_expr**:
-- `"Ref($close,-2)/Ref($close,-1)-1"` — 2d (default)
-- `"Ref($close,-5)/Ref($close,-1)-1"` — 5d
-- `"Ref($close,-10)/Ref($close,-1)-1"` — 10d
-**train_start** year: 2016, 2017, 2018, 2019, 2020
-
-Priority order:
-1. Fewer than 5 runs total → try different `label_expr` values (most impactful dimension)
-2. No small topk tried → try topk=8, 10, 12
-3. label_expr and topk explored → try joint (topk, n_drop) combinations
-4. After 15 runs → explore learning_rate and n_estimators
-5. After 25 runs → explore train_start year
-6. Always → if a dimension shows improvement trend, continue in that direction
-7. Never repeat an exact config that has been run before
-
-Write a 1-sentence hypothesis: what you expect and why.
-
----
-
-## Step 3: Write config
-
-Determine the run_id as `YYYYMMDDTHHMMSSZ_iterN` (use current UTC time + iteration number).
-
-Write to `runs/current/config.json`:
-
+1. Create `runs/current/` directory
+2. Write default `runs/current/config.json`:
 ```json
 {
-  "run_id": "<run_id>",
-  "phase": "original|mutation|crossover",
-  "hypothesis": "<one line describing what we're testing>",
+  "run_id": "bootstrap",
   "universe": "csi300",
-  "train_start": "<YYYY-MM-DD>",
+  "universe_codes": [],
+  "train_start": "2018-01-01",
   "train_end": "2023-11-30",
   "valid_start": "2023-12-01",
   "valid_end": "2024-05-31",
   "test_start": "2024-12-01",
   "test_end": "2025-05-31",
-  "topk": <int>,
-  "n_drop": <int>,
-  "label_expr": "<qlib expression>",
+  "topk": 50,
+  "n_drop": 5,
   "account": 10000000,
   "model_params": {
-    "loss": "mse",
-    "learning_rate": <float>,
-    "max_depth": 8,
-    "num_leaves": 210,
-    "colsample_bytree": 0.8879,
-    "subsample": 0.8789,
-    "lambda_l1": 205.6999,
-    "lambda_l2": 580.9768,
-    "num_threads": 4,
-    "seed": 42,
-    "early_stopping_rounds": 50,
-    "n_estimators": <int>,
-    "min_child_samples": 100
+    "loss": "mse", "learning_rate": 0.1, "max_depth": 8,
+    "num_leaves": 210, "colsample_bytree": 0.8879, "subsample": 0.8789,
+    "lambda_l1": 205.6999, "lambda_l2": 580.9768,
+    "num_threads": 4, "seed": 42, "early_stopping_rounds": 50,
+    "n_estimators": 500, "min_child_samples": 100
   }
 }
 ```
-
-Fixed fields (never change):
-- `train_end`: `"2023-11-30"`
-- `valid_start`: `"2023-12-01"`, `valid_end`: `"2024-05-31"`
-- `test_start`: `"2024-12-01"`, `test_end`: `"2025-05-31"`
-- `account`: `10000000`
-- `max_depth`, `num_leaves`, `colsample_bytree`, `subsample`, `lambda_l1`, `lambda_l2`, `num_threads`, `seed`, `early_stopping_rounds`, `min_child_samples`: keep defaults unless explicitly exploring them
-
-Ensure `runs/current/` directory exists before writing.
-
----
-
-## Step 4: Run pipeline
-
+3. Run full bootstrap pipeline:
 ```bash
 cd /Users/liqing/Study/LLM/AlphaForge
 mkdir -p runs/current
-MLFLOW_ALLOW_FILE_STORE=true python scripts/run.py --config runs/current/config.json 2>&1 | tee runs/current/stdout.log
+MLFLOW_ALLOW_FILE_STORE=true python scripts/run.py --config runs/current/config.json \
+  2>&1 | tee runs/current/stdout.log
+```
+4. After completion, the pipeline writes `universe_codes` into `runs/current/config.json`.
+   Read the updated config before continuing.
+
+---
+
+## Step 2: Determine phase + generate hypothesis
+
+### Phase selection (QuantAlpha's evolutionary logic):
+
+| Condition | Phase |
+|-----------|-------|
+| Library has 0 factors OR N ≤ 2 | `original` — fresh hypothesis |
+| Library has 1+ factors AND (N % 3 != 0) | `mutation` — orthogonal to best factor |
+| Library has 2+ factors AND (N % 3 == 0) | `crossover` — merge two factors |
+
+### ORIGINAL phase — fresh hypothesis
+Generate a NEW market hypothesis. Consider unexplored dimensions:
+- Price momentum (trend following across different horizons)
+- Mean reversion (short-term reversal)
+- Volume-price divergence (volume confirms/denies price move)
+- Volatility regime (high-vol vs low-vol stocks)
+- Relative strength (vs moving average, vs sector)
+- Intraday structure proxies (high-low range, open-close gap)
+- Earnings/event proximity signals
+
+### MUTATION phase — orthogonal to parent
+Pick the **best factor** from the library as parent.
+Generate a hypothesis that:
+- Explores a DIFFERENT market mechanism than the parent
+- Uses DIFFERENT data dimensions (if parent = price momentum → try volume or volatility)
+- Has LOW expected correlation with the parent
+
+State explicitly: "Parent: {expression} | Orthogonal direction: {reason}"
+
+### CROSSOVER phase — merge two parents
+Pick the **two best complementary factors** from the library.
+Generate a hybrid hypothesis that:
+- Combines insights from both parents mathematically
+- Example: if parent A = momentum signal, parent B = volatility, hybrid = momentum / volatility
+
+State explicitly: "Parent A: {expr_A} | Parent B: {expr_B} | Fusion logic: {reason}"
+
+---
+
+## Step 3: Construct factor expressions (Qlib DSL)
+
+Propose **1–3 factor expressions** as Qlib DSL strings.
+
+### Available raw fields
+`$close`, `$open`, `$high`, `$low`, `$volume`, `$vwap`
+
+### Temporal operators
+| Operator | Meaning |
+|----------|---------|
+| `Ref(f,n)` | Value n periods AGO (n > 0 = past) |
+| `Mean(f,n)` | n-period rolling mean |
+| `Std(f,n)` | n-period rolling std |
+| `Sum(f,n)` | n-period rolling sum |
+| `Max(f,n)`, `Min(f,n)` | n-period rolling max/min |
+| `Delta(f,n)` | f - Ref(f,n) (change over n periods) |
+| `Slope(f,n)` | Linear regression slope over n periods |
+| `Rsquare(f,n)` | R² of linear regression over n periods |
+| `Wma(f,n)` | Weighted moving average |
+
+### Math & logic
+`+`, `-`, `*`, `/`, `Power(f,n)`, `Log(f)`, `Abs(f)`, `Sign(f)`
+`Greater(a,b)`, `Less(a,b)`, `If(cond,a,b)`
+
+### Cross-series
+`Corr(f1,f2,n)` — n-period rolling Pearson correlation
+
+### Valid expression examples
+```
+"Mean($close,5)/Mean($close,20)-1"              # 5d/20d MA ratio (momentum)
+"Std($close,20)/Mean($close,20)"                # CV (normalized volatility)
+"Corr($close,$volume,10)"                       # price-volume correlation
+"Delta($close,5)/Std($close,20)"               # momentum-to-volatility ratio
+"Mean($volume,5)/Mean($volume,20)-1"            # volume momentum
+"($high-$low)/Ref($close,-1)"                  # daily range ratio
+"Slope($close,20)"                              # price slope (linear trend)
+"($close-Ref($close,-20))/Std($close,20)"      # z-score momentum (20d)
+"Corr($close,Mean($volume,5),10)"              # price vs vol-smoothed volume
+"Abs(Delta($close,1))/Mean(Abs(Delta($close,1)),20)"  # relative daily move
 ```
 
-Wait for completion. The pipeline writes `runs/current/metrics.json` on success.
+### CRITICAL rules
+- `Ref($field, N)` where **N > 0** = past data ✅
+- `Ref($field, -N)` where **N > 0** = FUTURE data ❌ (data leakage — never use in features)
+- The label `"Ref($close,-2)/Ref($close,-1)-1"` is handled separately — don't include it
 
 ---
 
-## Step 5: Read results
+## Step 4: Evaluate IC
 
-Read `runs/current/metrics.json`. Extract:
-- `sharpe_ratio`
-- `annualized_return`
-- `max_drawdown`
-- `information_ratio` (or `ir`)
+### Ensure config has universe_codes
+Read `runs/current/config.json`. If `universe_codes` is empty, you cannot evaluate — run bootstrap first.
 
-If `runs/current/metrics.json` does not exist or is empty, the pipeline failed. Note the error from `runs/current/stdout.log`, log the failure, and skip to Step 7 (no commit, try a different config next iteration).
+### Write proposal (for logging)
+```bash
+cat > runs/current/factor_proposal.json << 'EOF'
+{
+  "iteration": N,
+  "hypothesis": "your hypothesis",
+  "phase": "original|mutation|crossover",
+  "parent_expressions": [],
+  "proposed_expressions": ["expr1", "expr2"],
+  "rationale": "why these expressions test the hypothesis"
+}
+EOF
+```
 
----
-
-## Step 6: Commit or revert
-
-Compare `sharpe_ratio` from this run against the best sharpe in `runs/evolution_log.md`.
-
-**If this run beats the best sharpe:**
+### Run IC evaluation
 ```bash
 cd /Users/liqing/Study/LLM/AlphaForge
-git add runs/current/config.json runs/evolution_log.md
-git commit -m "alpha-research [iter N]: sharpe=X.XXX ann=+X.X% mdd=-X.X% IR=X.XXX | <what changed>"
+python scripts/eval_factors.py \
+  --config runs/current/config.json \
+  --factors '["expr1", "expr2"]' \
+  --hypothesis "your hypothesis here" \
+  --phase original
 ```
 
-**If this run does NOT beat the best sharpe:**
-Restore the best config. Read the best run_id from `runs/evolution_log.md`, then:
+This writes `runs/current/factor_eval.json` and auto-adds accepted factors (|RankICIR| ≥ 0.3) to `runs/factor_library.json`.
+
+Read `runs/current/factor_eval.json` for results.
+
+### Trigger full backtest when:
+- Library total accepted ≥ 5 AND no full backtest yet, OR
+- Every 5th iteration (N % 5 == 0) after the first full backtest
+
+Full backtest command:
 ```bash
-# Copy the best config back to runs/current/config.json
-cp runs/<best_run_id>/config.json runs/current/config.json
+cd /Users/liqing/Study/LLM/AlphaForge
+MLFLOW_ALLOW_FILE_STORE=true python scripts/run.py \
+  --config runs/current/config.json \
+  2>&1 | tee runs/current/stdout.log
 ```
-(If the best run artifacts are not available, just leave runs/current/ as-is — the log is the source of truth.)
+Read `runs/current/metrics.json` for Sharpe/IR results.
 
 ---
 
-## Step 7: Update evolution log
+## Step 5: Feedback + update log
 
-Append to `runs/evolution_log.md`:
+### Analyze results
+| RankICIR | Interpretation | Next phase |
+|----------|----------------|------------|
+| \|RICIR\| ≥ 0.5 | Strong signal | Crossover with another strong factor |
+| 0.3 ≤ \|RICIR\| < 0.5 | Moderate signal | Mutation (explore orthogonal dimension) |
+| \|RICIR\| < 0.3 | Weak/noise | Original (fresh hypothesis, different mechanism) |
+| Repeated rejections (3+) | Stuck | Restart: completely different market hypothesis |
 
-```markdown
-## Run N — <phase> — <hypothesis>
-- Config: topk=X n_drop=X lr=X.XX n_est=X label=Xd train_start=YYYY
-- Sharpe: X.XXX | Ann: +X.X% | MDD: -X.X% | IR: X.XXX
-- Decision: COMMIT ✅ / REVERT ❌
-- Note: <one sentence conclusion about what this tells us>
+### Commit (if full backtest was run and beats best Sharpe)
+```bash
+cd /Users/liqing/Study/LLM/AlphaForge
+git add runs/factor_library.json runs/evolution_log.md
+git commit -m "alpha-research [iter N]: sharpe=X.XXX | <best factor expression summary>"
 ```
 
-Also update the "## Best Config" section at the top of `runs/evolution_log.md` if this run set a new best:
-
+### Update `runs/evolution_log.md`
+Append:
 ```markdown
-## Best Config
-- Sharpe: X.XXX | topk=X n_drop=X lr=X.XX n_est=X | Run ID: <run_id>
+## Iter N — phase — <hypothesis title (5 words)>
+- Phase: original|mutation|crossover
+- Parent: `parent_expression` (if mutation/crossover)
+- Proposed: `expr1`, `expr2`
+- IC: X.XXXX | ICIR: X.XXX | RankIC: X.XXXX | RankICIR: X.XXX | Days: NNN
+- Decision: ✅ ACCEPTED (added to library) / ❌ REJECTED
+- Hypothesis: "<full text>"
+- Next: "<what to try and why>"
 ```
+
+If full backtest ran, also update the "## Best Full Backtest" header if new Sharpe is higher.
 
 ---
 
-## Step 8: Report + immediately continue
+## Step 6: Report + immediately continue
 
-Output a brief summary:
+Print:
+```
+## Iter N complete
+
+Phase: original|mutation|crossover
+Hypothesis: <one line>
+Expressions: <list>
+IC: X.XXXX | RankICIR: X.XXX | Status: ACCEPTED/REJECTED
+Library: X factors total (top: <best expression, RankICIR=X.XX>)
+
+Next: <phase + hypothesis direction for next iteration>
+```
+
+**Immediately execute the next iteration without waiting.**
+
+---
+
+## Qlib DSL Quick Reference
 
 ```
-## Iteration N complete
+# Momentum
+"Mean($close,5)/Mean($close,20)-1"           # 5/20d MA crossover ratio
+"($close-Ref($close,-20))/Ref($close,-20)"   # 20d price return
+"Slope($close,20)/Mean($close,20)"           # normalized price trend
 
-Config: topk=X n_drop=X train=YYYY~ label=Xd lr=X n_est=X
-Result: ann=+X.X% mdd=-X.X% sharpe=X.XXX IR=X.XXX
-Decision: COMMIT / REVERT
-Best so far: sharpe=X.XXX (Run N)
+# Reversion
+"$close/Mean($close,5)-1"                   # deviation from 5d MA
+"Ref($close,-1)/$close-1"                   # 1d short-term reversal
 
-Next: <what I will try in the next iteration and why>
+# Volume
+"Mean($volume,5)/Mean($volume,20)-1"         # volume momentum
+"$volume/Mean($volume,20)-1"                 # volume surprise
+"Corr($close,$volume,10)"                    # price-volume correlation
+
+# Volatility
+"Std($close,20)/Mean($close,20)"             # coefficient of variation
+"Max($close,20)/Min($close,20)-1"            # 20d price range
+"Std($close,5)/Std($close,20)"              # vol ratio (short/long)
+
+# Composite
+"Delta($close,5)/Std($close,20)"            # momentum/vol ratio
+"Corr(Delta($close,1),$volume,10)"          # daily return vs volume corr
+"Mean($high-$low,5)/Mean($close,5)"         # normalized intraday range
 ```
-
-**Then immediately plan and execute the next iteration without waiting.**
 
 ---
 
 ## Rules
 
-- **Never stop.** Always run the next iteration immediately after completing one.
-- **Never repeat** an exact config (same topk + n_drop + lr + n_est + label + train_start) already in the log.
-- **Only modify** `runs/current/config.json` — never touch Python source files in `backend/` or `scripts/`.
-- `test_start`/`test_end` are FIXED: `2024-12-01` ~ `2025-05-31`. Never change these.
-- If the pipeline errors, note the error in the log, skip commit/revert, try a different config next iteration.
-- Pipeline takes ~5-10 minutes per run. Do not timeout prematurely.
-- The primary optimization target is `sharpe_ratio`. Secondary: avoid `max_drawdown` worse than -0.35.
+1. **Never stop.** Each iteration immediately flows into the next.
+2. **Never propose an expression already in `runs/factor_library.json`** — check before proposing.
+3. **Only edit** `runs/current/` files — never touch `backend/` or `scripts/` Python source.
+4. **test_start/test_end are fixed**: `2024-12-01` ~ `2025-05-31`. IC evaluation uses train+valid only.
+5. If `eval_factors.py` errors, check that Qlib data is initialized (run bootstrap if needed).
+6. IC evaluation is fast (~10s). Full backtest is slow (~5min). Prefer factor discovery; backtest periodically.
+7. Target: 10+ factors in library, then optimize full backtest Sharpe via best factor combinations.

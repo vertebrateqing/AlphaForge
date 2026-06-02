@@ -90,9 +90,8 @@ All production code is written to make a failing test pass.
 | Module | Path | Notes |
 |--------|------|-------|
 | Data | `backend/app/data/` | AkShare adapters, data pipeline, cleaners |
-| Research | `backend/app/research/` | Qlib integration, factor store, model training |
-| Backtest | `backend/app/backtest/` | RQAlpha runner, result storage, performance metrics |
-| Strategy | `backend/app/strategy/` | Strategy registry, parameter configs, signal generation |
+| Quant Research | `backend/app/quant_research/` | Qlib Alpha158, LGBModel training, TopkDropoutStrategy backtest, metrics, reports |
+| Strategy | `backend/app/strategy/` | Live strategy registry, BaseStrategy interface, signal generation |
 | Portfolio | `backend/app/portfolio/` | Multi-strategy allocation, rebalancing, risk aggregation |
 | Trading | `backend/app/trading/` | vn.py integration, paper trading, order management |
 | Risk | `backend/app/risk/` | Position limits, stop-loss, blacklist, drawdown guards |

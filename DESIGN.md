@@ -8,7 +8,7 @@ AlphaForge 是一个面向个人投资者的A股量化自动交易系统。用�
 
 - **G1**: 支持A股历史数据获取、清洗与持久化存储
 - **G2**: 支持基于 Qlib 的AI因子研究与模型训练
-- **G3**: 支持基于 RQAlpha 的策略回测与绩效分析
+- **G3**: 支持基于 Qlib（TopkDropoutStrategy）的策略回测与绩效分析
 - **G4**: 支持多策略并行运行、参数优化与资金分配
 - **G5**: 支持模拟盘与实盘交易（预留 QMT/Ptrade 接口）
 - **G6**: 提供前端可视化面板（收益曲线、K线、持仓、策略配置等）
@@ -61,11 +61,22 @@ AlphaForge adopts a **modular microservices architecture**. The quant research p
 
 ### 4.2 数据流
 
-**Backtest Flow:**
+**Quant Research Flow (offline):**
+```
+RunConfig (runs/current/config.json)
+    ↓
+scripts/run.py → quant_research/pipeline/ → Qlib (Alpha158 + LGBModel + TopkDropoutStrategy)
+    ↓
+runs/{run_id}/metrics.json + report.md
+    ↓
+runs/evolution_log.md (updated by /alpha-research skill)
+```
+
+**API Backtest Flow (online):**
 ```
 User Config → API → Strategy Service → Data Service (fetch/cached)
                                     ↓
-                              Backtest Service → RQAlpha Engine
+                              Backtest Service → Qlib Engine
                                     ↓
                               Result Store (MongoDB)
                                     ↓
@@ -231,7 +242,7 @@ CREATED → SUBMITTED → PARTIAL_FILLED → FILLED
 
 **Execution**: Risk Service在Trading Service下单前执行检查，不通过则拒绝并记录。
 
-### 5.8 API Module (`backend/app/api/`)
+### 5.7 API Module (`backend/app/api/`)
 
 **Responsibility**: HTTP API和WebSocket接口。
 
@@ -325,12 +336,9 @@ frontend:     Nginx serving Vue SPA               port 80
 mongodb:      MongoDB 7.0                         port 27017
 postgres:     PostgreSQL 15                       port 5432
 redis:        Redis 7                             port 6379
-
-# Auto-Research service (independent, optional GPU)
-auto-research: FastAPI research service            port 8001
-research-worker: Celery worker for GPU tasks       —
-minio:        S3-compatible artifact store        port 9000
 ```
+
+The quant research pipeline (`scripts/run.py`) runs as an **on-demand process**, not a persistent service. It is invoked by the `/alpha-research` skill and writes artifacts to `runs/`.
 
 ### 9.2 Service Isolation
 
@@ -338,15 +346,13 @@ minio:        S3-compatible artifact store        port 9000
 |---------|---------------|----------------|-----------------|
 | `api` | Trading API, WebSocket | **High** — interrupts user access | Light CPU, low memory |
 | `worker` | Backtest, data sync, rebalance | Medium — tasks resume via Celery | Medium CPU, medium memory |
-| `auto-research` | Factor mining, model training | **None** on core trading | Heavy CPU/GPU, high memory |
-| `research-worker` | Long-running training jobs | None | GPU-bound |
+| `scripts/run.py` | Quant research pipeline (on-demand) | **None** on core trading | Heavy CPU, high memory |
 
 ### 9.3 Production
 
 - Single-machine Docker Compose is sufficient for personal quant trading
-- `auto-research` can be deployed on a separate GPU workstation if needed
+- The quant research pipeline can be run on a separate machine; it only needs access to the Qlib data directory
 - All inter-service communication goes through Redis or shared storage; no direct container coupling
-- Future: Kubernetes with HPA for `auto-research` workers
 
 ## 10. Security Considerations
 

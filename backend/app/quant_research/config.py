@@ -38,6 +38,15 @@ class RunConfig:
     # Initial capital
     account: float = 10_000_000
 
+    # ── Risk controls (P0: hard exclusions, P1: position limits) ──────────────
+    filter_st:            bool  = True    # P0: exclude ST/ST* stocks
+    filter_suspended:     bool  = True    # P0: exclude stocks suspended in last 3 days
+    filter_new_listing:   bool  = True    # P0: exclude stocks listed < 60 trading days
+    min_price:            float = 1.0     # P0: exclude penny stocks (yuan)
+    min_avg_volume_m:     float = 50.0   # P0: min avg daily turnover (million yuan)
+    max_single_position:  float = 0.05   # P1: max 5% single stock weight
+    max_turnover_rate:    float = 1.0    # P1: max daily portfolio turnover rate (1.0=100%)
+
     # Model hyperparameters (QuantAlpha configs/backtest.yaml defaults)
     model_params: dict[str, Any] = field(default_factory=lambda: {
         "loss":                  "mse",
