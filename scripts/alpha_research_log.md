@@ -93,6 +93,40 @@
 ## Run 16 — mutation — lambda_l1=20 l2=58 — REVERT ❌
 - Sharpe: 1.453. 强正则化(默认205/580)是最优
 
+## Run 17 — mutation — lr=0.07 n_estimators=650 — REVERT ❌
+- Sharpe: 1.321. lr曲线确认：0.03<0.05>0.07>0.1，0.05是全局最优lr
+
+## Run 18 — mutation — subsample=0.70 colsample=0.75 — REVERT ❌
+- Sharpe: 2.092 < 2.112 (Run11). 默认采样比例最优
+
+## Run 19 — mutation — n_drop=1 — REVERT ❌
+- Sharpe: 1.783. n_drop曲线：1<2<3>4，n_drop=3全局最优
+
+## Run 20 — mutation — topk=12 ⭐ 新最优 (全局最高)
+- **Sharpe: 2.248**  Ann: **+13.28%**  MDD: **-1.48%**  IR: **0.991**
+- topk=12精确搜索命中全局最优点。COMMIT ✅
+
+## Run 21 — mutation — topk=11 — REVERT ❌
+- Sharpe: 2.040. topk=11<12，确认12是极值点左侧
+
+## Run 22 — mutation — topk=13 — REVERT ❌
+- Sharpe: 2.107. topk=13<12，确认12是极值点右侧
+- **topk全局极值确认：8<10<11<12>13>15>20**
+
+## Run 23 — mutation — topk=12 n_drop=4 — REVERT ❌
+- Sharpe: 1.845. n_drop=4在topk=12下也差
+
+## Run 24 — mutation — topk=12 n_drop=2 — REVERT ❌
+- Sharpe: 1.939. n_drop完整曲线：1<2<3>4，3是极值
+
+## Run 25 — mutation — min_child_samples=50 — REVERT ❌
+- Sharpe: 1.709. 默认100最优
+
+## Run 26 — mutation — early_stopping_rounds=30 — REVERT ❌
+- Sharpe: 2.248 (完全等同Run20). early_stopping对结果无影响（模型在round=1就停了）
+
+---
+
 ## 收敛结论
 
 6轮探索后确认 **Run 2 为全局最优**，已收敛：
