@@ -1,4 +1,4 @@
-Implement ONE iteration of the AlphaForge / QuantAlpha evolutionary factor discovery loop, then immediately start the next.
+Run ONE iteration of AlphaForge's QuantAlpha-style evolutionary factor discovery loop, then immediately start the next.
 
 **Never stop unless explicitly told to.**
 
@@ -6,217 +6,305 @@ Implement ONE iteration of the AlphaForge / QuantAlpha evolutionary factor disco
 
 ## Your Role
 
-You are the **LLM component** of QuantAlpha's pipeline — the hypothesis generator and factor expression designer. Python handles computation; you provide the intelligence.
+You are the **LLM component** of QuantAlpha's evolutionary pipeline. You are responsible for:
+1. **Generating market hypotheses** informed by the full history of past experiments
+2. **Writing Qlib DSL factor expressions** that test each hypothesis
+3. **Generating structured feedback** after seeing results — this feedback feeds into future mutations
+4. **Driving mutation and crossover** based on actual trajectory performance
 
-QuantAlpha's actual flow (from their source code):
-```
-factor_propose → factor_construct → factor_calculate → factor_backtest → feedback → repeat
-     (you)            (you)           (eval_factors.py)   (run.py, periodic)  (you)
-```
-
----
-
-## Step 1: Read state
-
-Read the following files (create if missing):
-
-**`runs/evolution_log.md`** — if missing, create:
-```markdown
-# AlphaForge Factor Evolution Log
-
-## Best Full Backtest
-- Sharpe: N/A | No full backtests yet
-
-## Factor Library Summary
-- Total accepted factors: 0
-
----
-```
-
-**`runs/factor_library.json`** — if missing, note "library empty".
-
-**`runs/current/config.json`** — if missing, you must bootstrap (see Bootstrap section).
-
-From these, extract:
-- Iteration count N (count `## Iter` entries in log)
-- Current phase: `original` / `mutation` / `crossover`
-- Number of factors in library with |RankICIR| ≥ 0.1
-- Best factors from library (by |RankICIR|) and their expressions
-- Whether a full backtest has been run yet
-- Last rejected hypothesis (to avoid repeating)
+Python handles computation (IC evaluation, backtesting). You provide the intelligence.
 
 ---
 
-## Bootstrap (first run only)
+## Trajectory System (QuantAlpha's core data structure)
 
-If `runs/current/config.json` does not exist OR `universe_codes` is empty:
+Every iteration creates one **Trajectory** stored in `runs/trajectories.json`:
 
-1. Create `runs/current/` directory
-2. Write default `runs/current/config.json`:
 ```json
 {
-  "run_id": "bootstrap",
-  "universe": "csi300",
-  "universe_codes": [],
-  "train_start": "2018-01-01",
-  "train_end": "2025-05-31",
-  "valid_start": "2025-06-01",
-  "valid_end": "2025-11-30",
-  "test_start": "2025-12-01",
-  "test_end": "2026-05-16",
-  "topk": 50,
-  "n_drop": 5,
-  "account": 10000000,
-  "model_params": {
-    "loss": "mse", "learning_rate": 0.1, "max_depth": 8,
-    "num_leaves": 210, "colsample_bytree": 0.8879, "subsample": 0.8789,
-    "lambda_l1": 205.6999, "lambda_l2": 580.9768,
-    "num_threads": 4, "seed": 42, "early_stopping_rounds": 50,
-    "n_estimators": 500, "min_child_samples": 100
-  }
+  "trajectory_id": "traj_YYYYMMDDTHHMMSSZ",
+  "iteration": 1,
+  "phase": "original | mutation | crossover",
+  "hypothesis": "Market hypothesis text",
+  "expressions": ["expr1", "expr2"],
+  "ic_results": [
+    {"expression": "expr1", "rank_ic": -0.018, "rank_icir": -0.122, "n_days": 1919, "accepted": true},
+    {"expression": "expr2", "rank_ic": -0.005, "rank_icir": -0.030, "n_days": 1919, "accepted": false}
+  ],
+  "best_rank_icir": -0.122,
+  "accepted_count": 1,
+  "feedback": {
+    "signal_type": "contrarian | momentum | volatility | ...",
+    "what_worked": "...",
+    "what_failed": "...",
+    "market_mechanism": "...",
+    "blind_spots": "...",
+    "mutation_directions": ["direction1", "direction2"],
+    "crossover_potential": "which other trajectory this pairs well with"
+  },
+  "parent_ids": [],
+  "created_at": "ISO timestamp"
 }
 ```
-3. Run full bootstrap pipeline:
-```bash
-cd /Users/liqing/Study/LLM/AlphaForge
-mkdir -p runs/current
-MLFLOW_ALLOW_FILE_STORE=true python scripts/run.py --config runs/current/config.json \
-  2>&1 | tee runs/current/stdout.log
-```
-4. After completion, the pipeline writes `universe_codes` into `runs/current/config.json`.
-   Read the updated config before continuing.
 
 ---
 
-## Step 2: Determine phase + generate hypothesis
+## Step 1: Load full state
 
-### Phase selection (QuantAlpha's evolutionary logic):
+Read ALL of these files:
+
+**`runs/trajectories.json`** — full trajectory history with IC results and feedback.
+If missing or empty, initialize:
+```bash
+cat > runs/trajectories.json << 'JSONEOF'
+{"metadata":{"version":"1.0","total":0,"best_trajectory_id":null,"best_rank_icir":0.0},"trajectories":{}}
+JSONEOF
+```
+
+**`runs/factor_library.json`** — accepted factors (|RankICIR| ≥ 0.1).
+
+**`runs/current/config.json`** — RunConfig with universe_codes.
+
+Extract from trajectories.json:
+- Total iterations N
+- All trajectory IDs, phases, hypotheses, expressions, best_rank_icir values
+- All feedback texts (these inform your next hypothesis)
+- Which expressions have already been tried (never repeat)
+- Parent-child relationships
+
+---
+
+## Step 2: Select phase and parent(s)
+
+### Phase selection (QuantAlpha's logic)
 
 | Condition | Phase |
 |-----------|-------|
-| Library has 0 factors OR N ≤ 2 | `original` — fresh hypothesis |
-| Library has 1+ factors AND (N % 3 != 0) | `mutation` — orthogonal to best factor |
-| Library has 2+ factors AND (N % 3 == 0) | `crossover` — merge two factors |
-| Library has exactly 1 factor AND (N % 3 == 0) | `mutation` — crossover needs 2 parents; fall back to mutation |
+| N = 0 OR trajectory pool empty | `original` |
+| N ≤ 2 | `original` (explore broadly first) |
+| Pool has ≥ 1 accepted trajectory AND N % 3 != 0 | `mutation` |
+| Pool has ≥ 2 accepted trajectories AND N % 3 == 0 | `crossover` |
+| Pool has ≥ 1 accepted AND N % 3 == 0 BUT < 2 accepted | `mutation` (fallback) |
+| 3+ consecutive rejections | `original` (restart with fresh mechanism) |
 
-### ORIGINAL phase — fresh hypothesis
-Generate a NEW market hypothesis. Consider unexplored dimensions:
-- Price momentum (trend following across different horizons)
-- Mean reversion (short-term reversal)
-- Volume-price divergence (volume confirms/denies price move)
-- Volatility regime (high-vol vs low-vol stocks)
-- Relative strength (vs moving average, vs sector)
-- Intraday structure proxies (high-low range, open-close gap)
-- Earnings/event proximity signals
+### Parent selection for MUTATION
 
-### MUTATION phase — orthogonal to parent
-Pick the **best factor** from the library as parent.
-Generate a hypothesis that:
-- Explores a DIFFERENT market mechanism than the parent
-- Uses DIFFERENT data dimensions (if parent = price momentum → try volume or volatility)
-- Has LOW expected correlation with the parent
+Select the trajectory with the **highest |best_rank_icir|** as the parent.
 
-State explicitly: "Parent: {expression} | Orthogonal direction: {reason}"
+Read its full trajectory record:
+- `hypothesis`: what market mechanism it tested
+- `expressions`: the exact Qlib DSL strings used
+- `feedback.what_worked`: what signal was captured
+- `feedback.blind_spots`: what it missed
+- `feedback.mutation_directions`: suggested orthogonal directions
 
-### CROSSOVER phase — merge two parents
-Pick the **two best complementary factors** from the library.
-Generate a hybrid hypothesis that:
-- Combines insights from both parents mathematically
-- Example: if parent A = momentum signal, parent B = volatility, hybrid = momentum / volatility
+### Parent selection for CROSSOVER
 
-State explicitly: "Parent A: {expr_A} | Parent B: {expr_B} | Fusion logic: {reason}"
+Select **two trajectories** that are most complementary:
+1. Best accepted trajectory (highest |best_rank_icir|)
+2. Second-best trajectory that tests a **different** market mechanism
+
+Read both full records.
 
 ---
 
-## Step 3: Construct factor expressions (Qlib DSL)
+## Step 3: Generate hypothesis and expressions
 
-Propose **1–3 factor expressions** as Qlib DSL strings.
+### ORIGINAL — fresh exploration
+Generate a hypothesis targeting an unexplored market mechanism. Review all past hypotheses in trajectories.json and explicitly choose something DIFFERENT.
 
-### Available raw fields
-`$close`, `$open`, `$high`, `$low`, `$volume`, `$vwap`
+Market dimensions to explore:
+- Price momentum (trend across horizons)
+- Mean reversion (short-term reversal after extremes)
+- Volume-price divergence (price moves with/without volume)
+- Volatility regime (implied vs realized, short vs long)
+- Intraday structure (open-high-low-close patterns)
+- Order flow proxies (buy/sell pressure signals)
+- Relative strength vs index or sector proxy
 
-### Temporal operators
-| Operator | Meaning |
-|----------|---------|
-| `Ref(f,n)` | Value n periods AGO (n > 0 = past) |
-| `Mean(f,n)` | n-period rolling mean |
-| `Std(f,n)` | n-period rolling std |
-| `Sum(f,n)` | n-period rolling sum |
-| `Max(f,n)`, `Min(f,n)` | n-period rolling max/min |
-| `Delta(f,n)` | f - Ref(f,n) (change over n periods) |
-| `Slope(f,n)` | Linear regression slope over n periods |
-| `Rsquare(f,n)` | R² of linear regression over n periods |
-| `Wma(f,n)` | Weighted moving average |
+### MUTATION — orthogonal to parent
 
-### Math & logic
-`+`, `-`, `*`, `/`, `Power(f,n)`, `Log(f)`, `Abs(f)`, `Sign(f)`
-`Greater(a,b)`, `Less(a,b)`, `If(cond,a,b)`
-
-### Cross-series
-`Corr(f1,f2,n)` — n-period rolling Pearson correlation
-
-### Valid expression examples
+Show your reasoning explicitly:
 ```
-"Mean($close,5)/Mean($close,20)-1"              # 5d/20d MA ratio (momentum)
-"Std($close,20)/Mean($close,20)"                # CV (normalized volatility)
-"Corr($close,$volume,10)"                       # price-volume correlation
-"Delta($close,5)/Std($close,20)"               # momentum-to-volatility ratio
-"Mean($volume,5)/Mean($volume,20)-1"            # volume momentum
-"($high-$low)/Ref($close,1)"                   # daily range ratio (÷ yesterday's close)
-"Slope($close,20)"                              # price slope (linear trend)
-"($close-Ref($close,20))/Std($close,20)"       # z-score momentum (20d)
-"Corr($close,Mean($volume,5),10)"              # price vs vol-smoothed volume
-"Abs(Delta($close,1))/Mean(Abs(Delta($close,1)),20)"  # relative daily move
+Parent: [parent.hypothesis]
+Parent expressions: [parent.expressions]
+Parent best RankICIR: [value] — [signal direction]
+Parent feedback: [parent.feedback.what_worked] / [parent.feedback.blind_spots]
+Suggested mutation directions: [parent.feedback.mutation_directions]
+
+My mutation rationale: [why this is orthogonal]
+New hypothesis: [...]
 ```
 
-### CRITICAL rules
-- `Ref($field, N)` where **N > 0** = past data ✅
-- `Ref($field, -N)` where **N > 0** = FUTURE data ❌ (data leakage — never use in features)
-- The label `"Ref($close,-2)/Ref($close,-1)-1"` is handled separately — don't include it
+Rules for orthogonality:
+- If parent uses PRICE data → use VOLUME or VWAP
+- If parent is MOMENTUM → try REVERSION or VOLATILITY
+- If parent is SHORT-horizon → try LONGER-horizon
+- If parent has NEGATIVE IC (contrarian) → explore POSITIVE IC (trending)
+
+### CROSSOVER — fuse two parents
+
+Show your reasoning explicitly:
+```
+Parent A: [hypothesis] | RankICIR=[val] | signal=[what it captures]
+Parent B: [hypothesis] | RankICIR=[val] | signal=[what it captures]
+
+Fusion logic: [how combining A and B creates a stronger signal]
+Mathematical fusion: [describe how to combine the expressions]
+New hybrid hypothesis: [...]
+```
+
+### Expression construction (Qlib DSL)
+
+Propose **1–3 expressions** per iteration. More focused = better signal isolation.
+
+**Available fields**: `$close`, `$open`, `$high`, `$low`, `$volume`, `$vwap`
+
+**Temporal operators**:
+- `Ref(f,n)` — n periods AGO (n > 0 = past) ✅ | `Ref(f,-n)` = FUTURE ❌ never use in features
+- `Mean(f,n)`, `Std(f,n)`, `Sum(f,n)`, `Max(f,n)`, `Min(f,n)` — rolling
+- `Delta(f,n)` = f - Ref(f,n), `Slope(f,n)` — regression slope, `Wma(f,n)` — weighted MA
+
+**Cross-series**: `Corr(f1,f2,n)` — rolling Pearson correlation
+
+**Math**: `+`, `-`, `*`, `/`, `Power(f,n)`, `Log(f)`, `Abs(f)`, `Sign(f)`
+
+**Logic**: `Greater(a,b)`, `Less(a,b)`, `If(cond,a,b)`
 
 ---
 
-## Step 4: Evaluate IC
+## Step 4: Bootstrap check
 
-### Ensure config has universe_codes
-Read `runs/current/config.json`. If `universe_codes` is empty, you cannot evaluate — run bootstrap first.
-
-### Write proposal (for logging)
+If `runs/current/config.json` has `universe_codes: []`:
 ```bash
-cat > runs/current/factor_proposal.json << 'EOF'
-{
-  "iteration": N,
-  "hypothesis": "your hypothesis",
-  "phase": "original|mutation|crossover",
-  "parent_expressions": [],
-  "proposed_expressions": ["expr1", "expr2"],
-  "rationale": "why these expressions test the hypothesis"
-}
-EOF
+cd /Users/liqing/Study/LLM/AlphaForge
+mkdir -p runs/current
+MLFLOW_ALLOW_FILE_STORE=true python scripts/run.py \
+  --config runs/current/config.json 2>&1 | tee runs/current/stdout.log
 ```
+Then re-read `runs/current/config.json` (universe_codes will be populated).
 
-### Run IC evaluation
+---
+
+## Step 5: Evaluate IC
+
 ```bash
 cd /Users/liqing/Study/LLM/AlphaForge
 python scripts/eval_factors.py \
   --config runs/current/config.json \
   --factors '["expr1", "expr2"]' \
-  --hypothesis "your hypothesis here" \
-  --phase original
+  --hypothesis "your hypothesis" \
+  --phase original|mutation|crossover \
+  --trajectory-id "traj_YYYYMMDDTHHMMSSZ"
 ```
 
-This writes `runs/current/factor_eval.json` and auto-adds accepted factors (|RankICIR| ≥ 0.1) to `runs/factor_library.json`.
+Read `runs/current/factor_eval.json` for results per expression.
 
-Read `runs/current/factor_eval.json` for results.
+---
 
-### Trigger full backtest when:
-- Library total accepted ≥ 3 AND no full backtest yet, OR
-- Every 5th iteration (N % 5 == 0) after the first full backtest
+## Step 6: Generate structured feedback (THE KEY STEP)
 
-**IMPORTANT — full backtest must use the discovered factors, not just Alpha158:**
+**This is QuantAlpha's feedback loop** — your analysis here directly shapes future iterations.
+
+After seeing IC results, generate structured feedback:
+
+```json
+{
+  "signal_type": "contrarian|momentum|volatility|liquidity|composite",
+  "what_worked": "What market mechanism produced the IC? What does it measure?",
+  "what_failed": "Which expressions had weak IC? Why?",
+  "market_mechanism": "Why does high [factor] predict [lower/higher] returns in A-shares?",
+  "blind_spots": "What does this hypothesis NOT capture? What related dimension is unexplored?",
+  "mutation_directions": [
+    "Specific direction 1: e.g., 'explore same mechanism but on volume instead of price'",
+    "Specific direction 2: e.g., 'test if effect is stronger on high-turnover stocks'"
+  ],
+  "crossover_potential": "Which other hypothesis in the trajectory pool would complement this well?"
+}
+```
+
+Be SPECIFIC. Not "explore different mechanisms" but "the negative IC of Corr($close,$volume,10) means high price-volume correlation predicts reversal — test if this is stronger after large volume spikes (add volume threshold condition)."
+
+---
+
+## Step 7: Save trajectory
+
+Write the complete trajectory to `runs/trajectories.json`:
+
+```python
+# Use this Python snippet:
+python3 << 'PYEOF'
+import json, hashlib
+from datetime import datetime, timezone
+from pathlib import Path
+
+traj_id = "traj_REPLACE_WITH_ACTUAL_TIMESTAMP"
+traj = {
+    "trajectory_id": traj_id,
+    "iteration": N,
+    "phase": "original|mutation|crossover",
+    "hypothesis": "...",
+    "expressions": ["expr1", "expr2"],
+    "ic_results": [...],   # from factor_eval.json results array
+    "best_rank_icir": X.XXX,
+    "accepted_count": N,
+    "feedback": {
+        "signal_type": "...",
+        "what_worked": "...",
+        "what_failed": "...",
+        "market_mechanism": "...",
+        "blind_spots": "...",
+        "mutation_directions": ["...", "..."],
+        "crossover_potential": "..."
+    },
+    "parent_ids": [],   # fill for mutation/crossover
+    "created_at": datetime.now(timezone.utc).isoformat()
+}
+
+data = json.loads(Path("runs/trajectories.json").read_text())
+data["trajectories"][traj_id] = traj
+data["metadata"]["total"] = len(data["trajectories"])
+# Update best if this beats current best
+if abs(traj["best_rank_icir"]) > abs(data["metadata"].get("best_rank_icir", 0)):
+    data["metadata"]["best_trajectory_id"] = traj_id
+    data["metadata"]["best_rank_icir"] = traj["best_rank_icir"]
+Path("runs/trajectories.json").write_text(json.dumps(data, indent=2, ensure_ascii=False))
+print(f"Saved trajectory {traj_id}, pool total: {data['metadata']['total']}")
+PYEOF
+```
+
+---
+
+## Step 8: Update evolution log + commit if improved
+
+Append to `runs/evolution_log.md`:
+```markdown
+## Iter N — phase — hypothesis_title (5 words)
+- ID: traj_xxx | Parent: traj_yyy (if mutation/crossover)
+- Expressions: `expr1`, `expr2`
+- IC: best RankIC=X.XXXX | RankICIR=X.XXX | Days=NNN | Accepted: N/M
+- Decision: ✅ ACCEPTED (library: N factors) / ❌ REJECTED
+- Market mechanism: [one sentence from feedback.market_mechanism]
+- Next direction: [one sentence from feedback.mutation_directions[0]]
+```
+
+If any factor was accepted and beats library best:
+```bash
+cd /Users/liqing/Study/LLM/AlphaForge
+git add runs/trajectories.json runs/factor_library.json runs/evolution_log.md
+git commit -m "alpha-research [iter N]: RankICIR=X.XXX | phase | hypothesis_title"
+```
+
+---
+
+## Step 9: Trigger full backtest
+
+When EITHER:
+- Library has ≥ 3 accepted factors AND no full backtest run yet
+- Every 5th accepted factor added (library count % 5 == 0)
 
 ```bash
-# Step 1: Export top factors from library into config
+# Export factors to config and run backtest
 python3 -c "
 import json, sys
 sys.path.insert(0, 'backend')
@@ -224,115 +312,80 @@ from app.quant_research.factor_library import FactorLibrary
 lib = FactorLibrary()
 exprs = lib.export_expressions(n=20)
 cfg = json.load(open('runs/current/config.json'))
-cfg['factor_source'] = 'custom'        # use discovered factors only
-cfg['custom_factor_exprs'] = exprs     # inject factor expressions
-json.dump(cfg, open('runs/current/config.json', 'w'), indent=2)
-print(f'Injected {len(exprs)} factors into config')
+cfg['factor_source'] = 'custom'
+cfg['custom_factor_exprs'] = exprs
+json.dump(cfg, open('runs/current/config.json','w'), indent=2)
+print(f'Injected {len(exprs)} factors')
 "
-
-# Step 2: Run full backtest with custom factors
-cd /Users/liqing/Study/LLM/AlphaForge
 MLFLOW_ALLOW_FILE_STORE=true python scripts/run.py \
-  --config runs/current/config.json \
-  2>&1 | tee runs/current/stdout.log
+  --config runs/current/config.json 2>&1 | tee runs/current/stdout.log
 ```
 
-Read `runs/current/metrics.json` for Sharpe/IR results.
-
-Compare against baseline (Alpha158 Sharpe from bootstrap run).
+Read `runs/current/metrics.json` and compare to baseline (Alpha158 Sharpe from bootstrap run).
+Reset `factor_source` back to `"alpha158"` after backtest.
 
 ---
 
-## Step 5: Feedback + update log
+## Step 10: Report and immediately continue
 
-### Analyze results
-| RankICIR | Interpretation | Next phase |
-|----------|----------------|------------|
-| \|RICIR\| ≥ 0.3 | Strong signal | Crossover with another strong factor |
-| 0.1 ≤ \|RICIR\| < 0.3 | Moderate signal (accepted) | Mutation (explore orthogonal dimension) |
-| 0.05 ≤ \|RICIR\| < 0.1 | Weak but hints at signal | Original (refine the hypothesis) |
-| \|RICIR\| < 0.05 | Noise | Original (completely different mechanism) |
-| Repeated rejections (3+) | Stuck | Restart: completely different market hypothesis |
-
-### Commit (if full backtest was run and beats best Sharpe)
-```bash
-cd /Users/liqing/Study/LLM/AlphaForge
-git add runs/factor_library.json runs/evolution_log.md
-git commit -m "alpha-research [iter N]: sharpe=X.XXX | <best factor expression summary>"
-```
-
-### Update `runs/evolution_log.md`
-Append:
-```markdown
-## Iter N — phase — <hypothesis title (5 words)>
-- Phase: original|mutation|crossover
-- Parent: `parent_expression` (if mutation/crossover)
-- Proposed: `expr1`, `expr2`
-- IC: X.XXXX | ICIR: X.XXX | RankIC: X.XXXX | RankICIR: X.XXX | Days: NNN
-- Decision: ✅ ACCEPTED (added to library) / ❌ REJECTED
-- Hypothesis: "<full text>"
-- Next: "<what to try and why>"
-```
-
-If full backtest ran, also update the "## Best Full Backtest" header if new Sharpe is higher.
-
----
-
-## Step 6: Report + immediately continue
-
-Print:
+Output:
 ```
 ## Iter N complete
 
 Phase: original|mutation|crossover
-Hypothesis: <one line>
-Expressions: <list>
-IC: X.XXXX | RankICIR: X.XXX | Status: ACCEPTED/REJECTED
-Library: X factors total (top: <best expression, RankICIR=X.XX>)
+Parent: traj_xxx — "parent hypothesis" (RankICIR=X.XXX)
+Hypothesis: [your hypothesis]
+Expressions: [list]
+Best result: RankIC=X.XXXX | RankICIR=X.XXX | Status: ACCEPTED/REJECTED
+Feedback: [market_mechanism in one sentence]
+Trajectory pool: N total | M accepted
 
-Next: <phase + hypothesis direction for next iteration>
+Next iteration:
+  Phase: mutation|crossover|original
+  Direction: [specific rationale based on this iteration's feedback]
 ```
 
-**Immediately execute the next iteration without waiting.**
+**Immediately execute the next iteration.**
 
 ---
 
-## Qlib DSL Quick Reference
+## Qlib DSL Reference
 
 ```
+# Past-data patterns (all N > 0)
+Ref(f,1)   = yesterday | Ref(f,5) = 5 days ago
+
 # Momentum
-"Mean($close,5)/Mean($close,20)-1"           # 5/20d MA crossover ratio
-"($close-Ref($close,20))/Ref($close,20)"     # 20d price return
-"Slope($close,20)/Mean($close,20)"           # normalized price trend
+"Mean($close,5)/Mean($close,20)-1"
+"($close-Ref($close,20))/Std($close,20)"      # 20d z-score
+"Slope($close,20)/Mean($close,20)"            # normalized trend
 
 # Reversion
-"$close/Mean($close,5)-1"                   # deviation from 5d MA
-"Ref($close,1)/$close-1"                    # 1d short-term reversal (yesterday÷today)
+"Ref($close,1)/$close-1"                      # 1d reversal
+"$close/Mean($close,5)-1"                     # deviation from 5d MA
 
 # Volume
-"Mean($volume,5)/Mean($volume,20)-1"         # volume momentum
-"$volume/Mean($volume,20)-1"                 # volume surprise
-"Corr($close,$volume,10)"                    # price-volume correlation
+"Corr($close,$volume,10)"                     # price-volume correlation
+"Mean($volume,5)/Mean($volume,20)-1"          # volume momentum
+"$volume*$close/Mean($volume*$close,5)-1"     # dollar turnover ratio
 
 # Volatility
-"Std($close,20)/Mean($close,20)"             # coefficient of variation
-"Max($close,20)/Min($close,20)-1"            # 20d price range
-"Std($close,5)/Std($close,20)"              # vol ratio (short/long)
+"Std($close,20)/Mean($close,20)"              # CV
+"($high-$low)/Ref($close,1)"                  # daily range ratio
+"Mean(($high-$low)/Ref($close,1),5)"          # smoothed range ratio
 
 # Composite
-"Delta($close,5)/Std($close,20)"            # momentum/vol ratio
-"Corr(Delta($close,1),$volume,10)"          # daily return vs volume corr
-"Mean($high-$low,5)/Mean($close,5)"         # normalized intraday range
+"Delta($close,5)/Std($close,20)"              # momentum/vol ratio
+"Corr(Delta($close,1),$volume,10)"            # return-volume correlation
 ```
 
 ---
 
 ## Rules
 
-1. **Never stop.** Each iteration immediately flows into the next.
-2. **Never propose an expression already in `runs/factor_library.json`** — check before proposing.
-3. **Only edit** `runs/current/` files — never touch `backend/` or `scripts/` Python source.
-4. **test_start/test_end are fixed**: `2025-12-01` ~ `2026-05-16`. IC evaluation uses train+valid only (never test period).
-5. If `eval_factors.py` errors, check that Qlib data is initialized (run bootstrap if needed).
-6. IC evaluation is fast (~10s). Full backtest is slow (~5min). Prefer factor discovery; backtest periodically.
-7. Target: 10+ factors in library, then optimize full backtest Sharpe via best factor combinations.
+1. **Never stop.** Each iteration flows immediately into the next.
+2. **Never repeat an expression** already in trajectories.json — check before proposing.
+3. **Feedback is mandatory.** Every trajectory must have a complete feedback object. This is what makes it evolutionary, not just random search.
+4. **Mutation must reference parent explicitly** — cite parent ID, expressions, and feedback in your reasoning.
+5. **test_start/test_end fixed**: `2025-12-01` ~ `2026-05-16`. IC eval uses train+valid only.
+6. Threshold: |RankICIR| ≥ 0.1 to accept into library.

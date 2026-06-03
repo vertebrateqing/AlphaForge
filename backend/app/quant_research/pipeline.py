@@ -470,21 +470,31 @@ def _build_handler(config: RunConfig, learn_proc: list, infer_proc: list):
       "custom"    — Only the expressions in config.custom_factor_exprs
       "combined"  — Alpha158 (158 features) + custom expressions merged
     """
-    from qlib.data.dataset import DataHandlerLP
+    from qlib.data.dataset.handler import DataHandlerLP
 
-    common = dict(
+    # Alpha158 accepts fit_start_time/fit_end_time; base DataHandlerLP does not
+    alpha158_kwargs = dict(
         instruments="custom",
         start_time=config.train_start,
         end_time=config.test_end,
-        fit_start_time=config.train_start,
+        fit_start_time=config.train_start,   # processors fit on train period only
         fit_end_time=config.train_end,
+        learn_processors=learn_proc,
+        infer_processors=infer_proc,
+    )
+    # DataHandlerLP base class: fit_start/end not supported — processors fit on
+    # full start_time~end_time range (minor limitation vs Alpha158 path)
+    dlp_kwargs = dict(
+        instruments="custom",
+        start_time=config.train_start,
+        end_time=config.test_end,
         learn_processors=learn_proc,
         infer_processors=infer_proc,
     )
 
     if config.factor_source == "alpha158":
         from qlib.contrib.data.handler import Alpha158
-        return Alpha158(**common, label=[config.label_expr])
+        return Alpha158(**alpha158_kwargs, label=[config.label_expr])
 
     if config.factor_source in ("custom", "combined"):
         if not config.custom_factor_exprs:
@@ -495,17 +505,15 @@ def _build_handler(config: RunConfig, learn_proc: list, infer_proc: list):
             )
 
         if config.factor_source == "custom":
-            # Use only the discovered custom factors
             exprs = list(config.custom_factor_exprs)
             names = [f"F{i:03d}" for i in range(len(exprs))]
         else:
-            # "combined": Alpha158's 158 expressions + custom factors
-            # Pull Alpha158 feature definitions from Qlib internals
+            # "combined": Alpha158 exprs + custom — get Alpha158 feature list
             from qlib.contrib.data.handler import Alpha158 as _A158
-            _tmp = _A158(instruments="custom",
-                         start_time=config.train_start, end_time=config.train_start)
-            a158_exprs = list(_tmp.get_feature_config()[0])
-            a158_names = list(_tmp.get_feature_config()[1])
+            _a = _A158(instruments="custom",
+                       start_time=config.train_start, end_time=config.train_start)
+            a158_exprs = list(_a.get_feature_config()[0])
+            a158_names = list(_a.get_feature_config()[1])
             custom_exprs = list(config.custom_factor_exprs)
             custom_names = [f"CF{i:03d}" for i in range(len(custom_exprs))]
             exprs = a158_exprs + custom_exprs
@@ -521,7 +529,7 @@ def _build_handler(config: RunConfig, learn_proc: list, infer_proc: list):
                 "freq": "day",
             },
         }
-        return DataHandlerLP(**common, data_loader=data_loader)
+        return DataHandlerLP(**dlp_kwargs, data_loader=data_loader)
 
     raise ValueError(
         f"Unknown factor_source='{config.factor_source}'. "
