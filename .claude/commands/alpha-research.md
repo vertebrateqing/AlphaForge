@@ -61,7 +61,7 @@ cat > runs/trajectories.json << 'JSONEOF'
 JSONEOF
 ```
 
-**`runs/factor_library.json`** — accepted factors (|RankICIR| ≥ 0.1).
+**`runs/factor_library.json`** — accepted factors (cross-regime filter: |RankICIR| ≥ 0.1 full-period + |RankICIR| ≥ 0.05 in BOTH bull and bear + same IC direction + backtest gate).
 
 **`runs/current/config.json`** — RunConfig with universe_codes.
 
@@ -443,4 +443,10 @@ Ref(f,1)   = yesterday | Ref(f,5) = 5 days ago
 3. **Feedback is mandatory.** Every trajectory must have a complete feedback object. This is what makes it evolutionary, not just random search.
 4. **Mutation must reference parent explicitly** — cite parent ID, expressions, and feedback in your reasoning.
 5. **test_start/test_end fixed**: `2025-12-01` ~ `2026-05-16`. IC eval uses train+valid only.
-6. Threshold: |RankICIR| ≥ 0.1 to accept into library.
+6. **Factor acceptance (Direction 1 — cross-regime filter)**:
+   - Full period |RankICIR| ≥ 0.1 AND
+   - Bull periods (2019-21, 2024) |RankICIR| ≥ 0.05 AND
+   - Bear periods (2018, 2022, 2023) |RankICIR| ≥ 0.05 AND
+   - Same IC direction in both regimes (consistently contrarian or momentum) AND
+   - Backtest gate: combined mode Sharpe > Alpha158 baseline Sharpe (when library ≥ 3 factors)
+   eval_factors.py handles all checks automatically.

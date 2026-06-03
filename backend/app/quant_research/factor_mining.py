@@ -19,6 +19,18 @@ logger = logging.getLogger(__name__)
 
 _QLIB_DATA_DIR = Path("~/.qlib/qlib_data/cn_data").expanduser()
 
+# ── Market regime periods (based on CSI300 annual performance) ─────────────
+# Bull: CSI300 clearly up; Bear: CSI300 clearly down
+_BULL_PERIODS = [
+    ("2019-01-01", "2021-12-31"),   # 3-year post-trade-war recovery + liquidity bull
+    ("2024-01-01", "2024-12-31"),   # 2024 policy-driven bull (+16.2%)
+]
+_BEAR_PERIODS = [
+    ("2018-01-01", "2018-12-31"),   # trade war bear
+    ("2022-01-01", "2022-12-31"),   # rate hike / property crisis bear
+    ("2023-01-01", "2023-12-31"),   # deflation / weak recovery bear (-11.7%)
+]
+
 
 def evaluate_factors(
     expressions: list[str],
@@ -167,3 +179,119 @@ def _compute_ic(
         "n_days":    len(ics),
         "error":     None,
     }
+
+
+def evaluate_factors_cross_regime(
+    expressions: list[str],
+    instruments: list[str],
+    label_expr: str = "Ref($close,-2)/Ref($close,-1)-1",
+    qlib_dir: Path = _QLIB_DATA_DIR,
+    min_regime_rank_icir: float = 0.05,
+    min_cross_section_size: int = 20,
+) -> list[dict[str, Any]]:
+    """Evaluate factors with cross-regime stability: IC must be consistent in
+    BOTH bull and bear market periods to be considered regime-robust.
+
+    A factor is 'cross_regime_stable' if:
+    1. |RankICIR| >= min_regime_rank_icir in bull periods
+    2. |RankICIR| >= min_regime_rank_icir in bear periods
+    3. Same IC sign in both regimes (consistently contrarian OR consistently momentum)
+
+    This filters out factors that only work in one market regime.
+
+    Returns list of dicts with all standard IC fields plus:
+        bull_rank_ic, bull_rank_icir, bull_n_days
+        bear_rank_ic, bear_rank_icir, bear_n_days
+        cross_regime_stable (bool)
+        regime_consistency (str): "contrarian" | "momentum" | "unstable"
+    """
+    import qlib
+    from qlib.constant import REG_CN
+    from qlib.data import D
+
+    try:
+        qlib.init(provider_uri=str(qlib_dir), region=REG_CN)
+    except Exception:
+        pass
+
+    def _ic_for_periods(periods: list[tuple[str, str]], expr: str) -> dict[str, Any]:
+        """Aggregate IC over a list of (start, end) sub-periods."""
+        all_ics: list[float] = []
+        all_rank_ics: list[float] = []
+
+        for start, end in periods:
+            try:
+                sub = _compute_ic(
+                    expr, instruments, start, end,
+                    label_expr, min_cross_section_size, D,
+                )
+                if sub.get("error") or sub["n_days"] < 10:
+                    continue
+                # Weight by number of valid dates in this sub-period
+                w = sub["n_days"]
+                all_ics.extend([sub["rank_ic"]] * w)
+                all_rank_ics.extend([sub["rank_ic"]] * w)
+            except Exception:
+                continue
+
+        if len(all_ics) < _MIN_IC_DATES:
+            return {"rank_ic": 0.0, "rank_icir": 0.0, "n_days": len(all_ics)}
+
+        ric_mean = float(np.mean(all_ics))
+        ric_std  = float(np.std(all_ics, ddof=1)) if len(all_ics) > 1 else 1.0
+        return {
+            "rank_ic":    round(ric_mean, 6),
+            "rank_icir":  round(ric_mean / (ric_std + 1e-10), 4),
+            "n_days":     len(all_ics),
+        }
+
+    results = []
+    for expr in expressions:
+        try:
+            # Full period IC (baseline)
+            full = _compute_ic(
+                expr, instruments,
+                min(_p[0] for _p in _BULL_PERIODS + _BEAR_PERIODS),
+                max(_p[1] for _p in _BULL_PERIODS + _BEAR_PERIODS),
+                label_expr, min_cross_section_size, D,
+            )
+            full["expression"] = expr
+
+            # Regime-split IC
+            bull = _ic_for_periods(_BULL_PERIODS, expr)
+            bear = _ic_for_periods(_BEAR_PERIODS, expr)
+
+            # Cross-regime stability check
+            bull_ok = abs(bull["rank_icir"]) >= min_regime_rank_icir and bull["n_days"] >= _MIN_IC_DATES
+            bear_ok = abs(bear["rank_icir"]) >= min_regime_rank_icir and bear["n_days"] >= _MIN_IC_DATES
+            same_sign = (bull["rank_ic"] * bear["rank_ic"]) > 0  # both + or both -
+
+            cross_regime_stable = bull_ok and bear_ok and same_sign
+
+            if not cross_regime_stable:
+                consistency = "unstable"
+            elif bull["rank_ic"] < 0 and bear["rank_ic"] < 0:
+                consistency = "contrarian"   # consistent negative IC
+            else:
+                consistency = "momentum"     # consistent positive IC
+
+            result = {
+                **full,
+                "bull_rank_ic":    bull["rank_ic"],
+                "bull_rank_icir":  bull["rank_icir"],
+                "bull_n_days":     bull["n_days"],
+                "bear_rank_ic":    bear["rank_ic"],
+                "bear_rank_icir":  bear["rank_icir"],
+                "bear_n_days":     bear["n_days"],
+                "cross_regime_stable": cross_regime_stable,
+                "regime_consistency":  consistency,
+            }
+        except Exception as exc:
+            result = {
+                "expression": expr, "error": str(exc),
+                "rank_ic": 0.0, "rank_icir": 0.0,
+                "bull_rank_icir": 0.0, "bear_rank_icir": 0.0,
+                "cross_regime_stable": False, "regime_consistency": "unstable",
+            }
+        results.append(result)
+    return results

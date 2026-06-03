@@ -28,12 +28,20 @@ class FactorEntry:
     phase:       str          # original | mutation | crossover
     trajectory_id: str = ""   # Links back to the evolution trajectory
 
-    # IC metrics (train+valid period)
+    # IC metrics (full train+valid period)
     ic:          float = 0.0
     icir:        float = 0.0
     rank_ic:     float = 0.0
     rank_icir:   float = 0.0
     n_days:      int   = 0
+
+    # Cross-regime IC (Direction 1: regime-robust factor selection)
+    bull_rank_ic:    float = 0.0   # IC in bull market periods (2019-21, 2024)
+    bull_rank_icir:  float = 0.0
+    bear_rank_ic:    float = 0.0   # IC in bear market periods (2018, 2022, 2023)
+    bear_rank_icir:  float = 0.0
+    cross_regime_stable: bool = False   # True if |RankICIR| >= 0.05 in both regimes
+    regime_consistency:  str  = ""      # "contrarian" | "momentum" | "unstable"
 
     # Full backtest metrics (filled when periodic backtest runs)
     backtest_sharpe:   float | None = None
