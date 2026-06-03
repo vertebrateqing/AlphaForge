@@ -27,7 +27,9 @@ class RunConfig:
     valid_start: str = "2025-06-01"
     valid_end:   str = "2025-11-30"
     test_start:  str = "2025-12-01"
-    test_end:    str = "2026-05-31"
+    # test_end is set 2 weeks before last available data to give Qlib room to
+    # look up "next trading day" without hitting calendar boundary (IndexError).
+    test_end:    str = "2026-05-16"
 
     # Strategy parameters (TopkDropoutStrategy defaults from QuantAlpha configs/backtest.yaml)
     topk:   int = 50

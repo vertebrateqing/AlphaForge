@@ -258,6 +258,19 @@ def write_qlib_data(
     all_dates.update(benchmark_df["date"].astype(str))
     global_calendar = sorted(all_dates)
 
+    # Extend calendar with 10 future weekdays so Qlib can always look up
+    # "next trading day" from the last test date without IndexError.
+    # (Qlib's get_step_time accesses calendar[index+1] for every trade step.)
+    import datetime as _dt
+    _last = _dt.date.fromisoformat(global_calendar[-1])
+    _added, _i = 0, 1
+    while _added < 10:
+        _d = (_last + _dt.timedelta(days=_i)).isoformat()
+        _i += 1
+        if _dt.date.fromisoformat(_d).weekday() < 5:   # weekdays only
+            global_calendar.append(_d)
+            _added += 1
+
     date_to_idx = {d: i for i, d in enumerate(global_calendar)}
     n_days = len(global_calendar)
 

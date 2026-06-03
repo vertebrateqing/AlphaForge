@@ -63,7 +63,7 @@ If `runs/current/config.json` does not exist OR `universe_codes` is empty:
   "valid_start": "2025-06-01",
   "valid_end": "2025-11-30",
   "test_start": "2025-12-01",
-  "test_end": "2026-05-31",
+  "test_end": "2026-05-16",
   "topk": 50,
   "n_drop": 5,
   "account": 10000000,
@@ -312,7 +312,7 @@ Next: <phase + hypothesis direction for next iteration>
 1. **Never stop.** Each iteration immediately flows into the next.
 2. **Never propose an expression already in `runs/factor_library.json`** — check before proposing.
 3. **Only edit** `runs/current/` files — never touch `backend/` or `scripts/` Python source.
-4. **test_start/test_end are fixed**: `2025-12-01` ~ `2026-05-31`. IC evaluation uses train+valid only (never test period).
+4. **test_start/test_end are fixed**: `2025-12-01` ~ `2026-05-16`. IC evaluation uses train+valid only (never test period).
 5. If `eval_factors.py` errors, check that Qlib data is initialized (run bootstrap if needed).
 6. IC evaluation is fast (~10s). Full backtest is slow (~5min). Prefer factor discovery; backtest periodically.
 7. Target: 10+ factors in library, then optimize full backtest Sharpe via best factor combinations.
