@@ -21,12 +21,13 @@ class RunConfig:
     universe_codes: list[str] = field(default_factory=list)
 
     # Time windows (must satisfy: train_end < valid_start <= valid_end < test_start)
+    # As of 2026-06-03: test = last 6 months before 2026-06-01; train/valid pushed back
     train_start: str = "2018-01-01"
-    train_end:   str = "2023-11-30"
-    valid_start: str = "2023-12-01"
-    valid_end:   str = "2024-05-31"
-    test_start:  str = "2024-12-01"
-    test_end:    str = "2025-05-31"
+    train_end:   str = "2025-05-31"
+    valid_start: str = "2025-06-01"
+    valid_end:   str = "2025-11-30"
+    test_start:  str = "2025-12-01"
+    test_end:    str = "2026-05-31"
 
     # Strategy parameters (TopkDropoutStrategy defaults from QuantAlpha configs/backtest.yaml)
     topk:   int = 50
