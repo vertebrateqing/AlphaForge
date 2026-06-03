@@ -57,6 +57,12 @@ class RunConfig:
     max_single_position:  float = 0.05   # P1: max 5% single stock weight
     max_turnover_rate:    float = 1.0    # P1: max daily portfolio turnover rate (1.0=100%)
 
+    # ── Walk-forward monthly retraining ───────────────────────────────────────
+    walk_forward:         bool = False  # enable monthly retraining
+    wf_validation_months: int  = 3      # months of validation window before each prediction month
+    wf_expanding_window:  bool = True   # True = expanding train window; False = rolling N years
+    wf_rolling_years:     int  = 5      # only used when wf_expanding_window=False
+
     # Model hyperparameters (QuantAlpha configs/backtest.yaml defaults)
     model_params: dict[str, Any] = field(default_factory=lambda: {
         "loss":                  "mse",
