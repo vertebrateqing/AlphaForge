@@ -210,17 +210,36 @@ This writes `runs/current/factor_eval.json` and auto-adds accepted factors (|Ran
 Read `runs/current/factor_eval.json` for results.
 
 ### Trigger full backtest when:
-- Library total accepted ≥ 5 AND no full backtest yet, OR
+- Library total accepted ≥ 3 AND no full backtest yet, OR
 - Every 5th iteration (N % 5 == 0) after the first full backtest
 
-Full backtest command:
+**IMPORTANT — full backtest must use the discovered factors, not just Alpha158:**
+
 ```bash
+# Step 1: Export top factors from library into config
+python3 -c "
+import json, sys
+sys.path.insert(0, 'backend')
+from app.quant_research.factor_library import FactorLibrary
+lib = FactorLibrary()
+exprs = lib.export_expressions(n=20)
+cfg = json.load(open('runs/current/config.json'))
+cfg['factor_source'] = 'custom'        # use discovered factors only
+cfg['custom_factor_exprs'] = exprs     # inject factor expressions
+json.dump(cfg, open('runs/current/config.json', 'w'), indent=2)
+print(f'Injected {len(exprs)} factors into config')
+"
+
+# Step 2: Run full backtest with custom factors
 cd /Users/liqing/Study/LLM/AlphaForge
 MLFLOW_ALLOW_FILE_STORE=true python scripts/run.py \
   --config runs/current/config.json \
   2>&1 | tee runs/current/stdout.log
 ```
+
 Read `runs/current/metrics.json` for Sharpe/IR results.
+
+Compare against baseline (Alpha158 Sharpe from bootstrap run).
 
 ---
 

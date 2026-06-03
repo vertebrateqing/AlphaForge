@@ -38,6 +38,13 @@ class RunConfig:
     # Label expression (Qlib DSL)
     label_expr: str = "Ref($close,-2)/Ref($close,-1)-1"
 
+    # Factor source — controls which features are fed to LGBModel
+    #   "alpha158" : Qlib's built-in Alpha158 (158 price/volume features, default)
+    #   "custom"   : use only expressions in custom_factor_exprs (from factor library)
+    #   "combined" : Alpha158 + custom_factor_exprs merged into one feature set
+    factor_source: str = "alpha158"
+    custom_factor_exprs: list[str] = field(default_factory=list)
+
     # Initial capital
     account: float = 10_000_000
 

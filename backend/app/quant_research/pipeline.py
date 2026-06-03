@@ -201,8 +201,9 @@ def run(config: RunConfig) -> dict[str, Any]:
     )
     _log(f"  custom market 包含 {len(insts)} 只 instruments")
 
-    # ── Stage 3: Alpha158 DataHandler ─────────────────────────────────────
-    _section("阶段 3 / 8 — Alpha158 因子矩阵计算（158个价量因子）")
+    # ── Stage 3: DataHandler (factor_source determines which feature set) ─────
+    src = config.factor_source
+    _section(f"阶段 3 / 8 — 因子矩阵计算 (factor_source={src})")
 
     learn_proc = [
         {"class": "Fillna",     "kwargs": {"fields_group": "feature"}},
@@ -218,22 +219,15 @@ def run(config: RunConfig) -> dict[str, Any]:
         {"class": "CSRankNorm", "kwargs": {"fields_group": "label"}},
     ]
 
-    _step("3.1  实例化 Alpha158 DataHandler")
+    _step(f"3.1  实例化 DataHandler (source={src})")
     _log(f"  标签定义: {config.label_expr}")
     _log(f"  fit_start_time={config.train_start}  fit_end_time={config.train_end}")
+    if src != "alpha158":
+        _log(f"  自定义因子数: {len(config.custom_factor_exprs)}")
 
     t1 = time.time()
-    handler = Alpha158(
-        instruments="custom",
-        start_time=config.train_start,
-        end_time=config.test_end,
-        fit_start_time=config.train_start,
-        fit_end_time=config.train_end,
-        learn_processors=learn_proc,
-        infer_processors=infer_proc,
-        label=[config.label_expr],
-    )
-    _log(f"  Alpha158 Handler 初始化完成  耗时 {time.time()-t1:.1f}s")
+    handler = _build_handler(config, learn_proc, infer_proc)
+    _log(f"  DataHandler 初始化完成  耗时 {time.time()-t1:.1f}s")
 
     _step("3.2  构建 DatasetH（三段时序分割）")
     t1 = time.time()
@@ -462,6 +456,77 @@ def run(config: RunConfig) -> dict[str, Any]:
     _log(f"Pipeline 全部完成  总耗时 {total_elapsed:.1f}s")
 
     return public_metrics
+
+
+# ──────────────────────────────────────────────────────────────────────────────
+# DataHandler factory
+# ──────────────────────────────────────────────────────────────────────────────
+
+def _build_handler(config: RunConfig, learn_proc: list, infer_proc: list):
+    """Build the appropriate Qlib DataHandler based on config.factor_source.
+
+    factor_source options:
+      "alpha158"  — Qlib's built-in Alpha158 (158 price/volume features, default)
+      "custom"    — Only the expressions in config.custom_factor_exprs
+      "combined"  — Alpha158 (158 features) + custom expressions merged
+    """
+    from qlib.data.dataset import DataHandlerLP
+
+    common = dict(
+        instruments="custom",
+        start_time=config.train_start,
+        end_time=config.test_end,
+        fit_start_time=config.train_start,
+        fit_end_time=config.train_end,
+        learn_processors=learn_proc,
+        infer_processors=infer_proc,
+    )
+
+    if config.factor_source == "alpha158":
+        from qlib.contrib.data.handler import Alpha158
+        return Alpha158(**common, label=[config.label_expr])
+
+    if config.factor_source in ("custom", "combined"):
+        if not config.custom_factor_exprs:
+            raise ValueError(
+                f"factor_source='{config.factor_source}' requires non-empty "
+                "custom_factor_exprs in config. "
+                "Run eval_factors.py to populate the factor library first."
+            )
+
+        if config.factor_source == "custom":
+            # Use only the discovered custom factors
+            exprs = list(config.custom_factor_exprs)
+            names = [f"F{i:03d}" for i in range(len(exprs))]
+        else:
+            # "combined": Alpha158's 158 expressions + custom factors
+            # Pull Alpha158 feature definitions from Qlib internals
+            from qlib.contrib.data.handler import Alpha158 as _A158
+            _tmp = _A158(instruments="custom",
+                         start_time=config.train_start, end_time=config.train_start)
+            a158_exprs = list(_tmp.get_feature_config()[0])
+            a158_names = list(_tmp.get_feature_config()[1])
+            custom_exprs = list(config.custom_factor_exprs)
+            custom_names = [f"CF{i:03d}" for i in range(len(custom_exprs))]
+            exprs = a158_exprs + custom_exprs
+            names = a158_names + custom_names
+
+        data_loader = {
+            "class": "QlibDataLoader",
+            "kwargs": {
+                "config": {
+                    "feature": (exprs, names),
+                    "label":   ([config.label_expr], ["label"]),
+                },
+                "freq": "day",
+            },
+        }
+        return DataHandlerLP(**common, data_loader=data_loader)
+
+    raise ValueError(
+        f"Unknown factor_source='{config.factor_source}'. "
+        "Valid values: 'alpha158', 'custom', 'combined'."
+    )
 
 
 # ──────────────────────────────────────────────────────────────────────────────

@@ -72,6 +72,19 @@ class FactorLibrary:
             return FactorEntry(**raw)
         return None
 
+    def export_expressions(
+        self, n: int = 20, metric: str = "rank_icir"
+    ) -> list[str]:
+        """Return top-N factor expressions for use in pipeline config.
+
+        Usage:
+            exprs = library.export_expressions(n=10)
+            config.factor_source = "custom"       # or "combined"
+            config.custom_factor_exprs = exprs
+            metrics = pipeline.run(config)
+        """
+        return [e.expression for e in self.get_best(n, metric)]
+
     def get_best(self, n: int = 10, metric: str = "rank_icir") -> list[FactorEntry]:
         """Return top-N factors sorted by metric (descending absolute value)."""
         entries = [FactorEntry(**v) for v in self._data["factors"].values()]
