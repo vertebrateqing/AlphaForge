@@ -106,7 +106,7 @@ def run(config: RunConfig) -> dict[str, Any]:
 
     _log(f"  Qlib {qlib.__version__} 所有核心模块加载成功")
 
-    QLIB_DATA_DIR = Path("~/.qlib/qlib_data/cn_data").expanduser()
+    QLIB_DATA_DIR = Path(os.environ.get("QLIB_DATA_DIR", "~/.qlib/qlib_data/cn_data")).expanduser()
 
     # ── Stage 1: Data preparation ─────────────────────────────────────────
     _section("阶段 1 / 8 — 市场数据准备（AkShare → Qlib binary）")
