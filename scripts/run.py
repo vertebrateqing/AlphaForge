@@ -24,6 +24,9 @@ def main() -> None:
 
     cfg = RunConfig.from_json(args.config)
     metrics = run(cfg)
+    # CB-1 fix: write updated config (with universe_codes populated) back to the
+    # input file so subsequent eval_factors.py calls can find the instrument list.
+    cfg.to_json(args.config)
     print(json.dumps(metrics, indent=2, ensure_ascii=False))
 
 

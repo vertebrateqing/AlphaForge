@@ -58,11 +58,12 @@ class RunConfig:
         "subsample":             0.8789,
         "lambda_l1":             205.6999,
         "lambda_l2":             580.9768,
-        "num_threads":           4,
-        "seed":                  42,
-        "early_stopping_rounds": 50,
-        "n_estimators":          500,
-        "min_child_samples":     100,
+        "num_threads":             4,
+        "seed":                    42,
+        "early_stopping_rounds":   50,
+        "n_estimators":            500,
+        "min_child_samples":       100,
+        "feature_fraction_bynode": 0.8,   # MI-5: matches QuantaAlpha configs/backtest.yaml
     })
 
     # ------------------------------------------------------------------ #
@@ -98,7 +99,8 @@ class RunConfig:
         Unknown keys are silently ignored so that old config files remain
         forward-compatible.
         """
-        data: dict[str, Any] = json.loads(open(path, encoding="utf-8").read())
+        with open(path, encoding="utf-8") as fh:
+            data: dict[str, Any] = json.load(fh)
         # Extract only the fields that RunConfig knows about
         known_fields = {f.name for f in cls.__dataclass_fields__.values()}  # type: ignore[attr-defined]
         filtered = {k: v for k, v in data.items() if k in known_fields}

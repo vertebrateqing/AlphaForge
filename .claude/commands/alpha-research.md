@@ -97,6 +97,7 @@ MLFLOW_ALLOW_FILE_STORE=true python scripts/run.py --config runs/current/config.
 | Library has 0 factors OR N ≤ 2 | `original` — fresh hypothesis |
 | Library has 1+ factors AND (N % 3 != 0) | `mutation` — orthogonal to best factor |
 | Library has 2+ factors AND (N % 3 == 0) | `crossover` — merge two factors |
+| Library has exactly 1 factor AND (N % 3 == 0) | `mutation` — crossover needs 2 parents; fall back to mutation |
 
 ### ORIGINAL phase — fresh hypothesis
 Generate a NEW market hypothesis. Consider unexplored dimensions:
@@ -161,9 +162,9 @@ Propose **1–3 factor expressions** as Qlib DSL strings.
 "Corr($close,$volume,10)"                       # price-volume correlation
 "Delta($close,5)/Std($close,20)"               # momentum-to-volatility ratio
 "Mean($volume,5)/Mean($volume,20)-1"            # volume momentum
-"($high-$low)/Ref($close,-1)"                  # daily range ratio
+"($high-$low)/Ref($close,1)"                   # daily range ratio (÷ yesterday's close)
 "Slope($close,20)"                              # price slope (linear trend)
-"($close-Ref($close,-20))/Std($close,20)"      # z-score momentum (20d)
+"($close-Ref($close,20))/Std($close,20)"       # z-score momentum (20d)
 "Corr($close,Mean($volume,5),10)"              # price vs vol-smoothed volume
 "Abs(Delta($close,1))/Mean(Abs(Delta($close,1)),20)"  # relative daily move
 ```
@@ -281,12 +282,12 @@ Next: <phase + hypothesis direction for next iteration>
 ```
 # Momentum
 "Mean($close,5)/Mean($close,20)-1"           # 5/20d MA crossover ratio
-"($close-Ref($close,-20))/Ref($close,-20)"   # 20d price return
+"($close-Ref($close,20))/Ref($close,20)"     # 20d price return
 "Slope($close,20)/Mean($close,20)"           # normalized price trend
 
 # Reversion
 "$close/Mean($close,5)-1"                   # deviation from 5d MA
-"Ref($close,-1)/$close-1"                   # 1d short-term reversal
+"Ref($close,1)/$close-1"                    # 1d short-term reversal (yesterday÷today)
 
 # Volume
 "Mean($volume,5)/Mean($volume,20)-1"         # volume momentum

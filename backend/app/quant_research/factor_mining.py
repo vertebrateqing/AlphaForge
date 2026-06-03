@@ -27,7 +27,7 @@ def evaluate_factors(
     valid_end: str,
     label_expr: str = "Ref($close,-2)/Ref($close,-1)-1",
     qlib_dir: Path = _QLIB_DATA_DIR,
-    min_valid_days: int = 20,
+    min_cross_section_size: int = 20,
 ) -> list[dict[str, Any]]:
     """Compute cross-sectional IC metrics for a list of Qlib DSL expressions.
 
@@ -41,7 +41,8 @@ def evaluate_factors(
         valid_end:       End date for IC calculation (must NOT include test period)
         label_expr:      Forward return expression (the prediction target)
         qlib_dir:        Path to Qlib binary data directory
-        min_valid_days:  Minimum cross-sectional stocks per date for IC to count
+        min_cross_section_size: Minimum number of stocks in a cross-section for that
+                         date's IC to count. Avoids IC from sparse cross-sections.
 
     Returns:
         List of dicts, one per expression:
@@ -76,7 +77,7 @@ def evaluate_factors(
         try:
             result = _compute_ic(
                 expr, instruments, train_start, valid_end,
-                label_expr, min_valid_days, D,
+                label_expr, min_cross_section_size, D,
             )
             result["expression"] = expr
         except Exception as exc:
@@ -87,19 +88,21 @@ def evaluate_factors(
     return results
 
 
+_MIN_IC_DATES = 20   # CB-3: require at least 20 cross-sections before computing ICIR
+
+
 def _compute_ic(
     expression: str,
     instruments: list[str],
     start_time: str,
     end_time: str,
     label_expr: str,
-    min_valid_days: int,
+    min_cross_section_size: int,  # II-2: renamed from min_valid_days (this is a stock count)
     D: Any,
 ) -> dict[str, Any]:
     """Compute cross-sectional IC for a single expression."""
     from scipy.stats import spearmanr  # type: ignore[import]
 
-    # Fetch factor values and forward returns together
     feature_df = D.features(
         instruments,
         [expression, label_expr],
@@ -111,6 +114,12 @@ def _compute_ic(
         return {"ic": 0.0, "icir": 0.0, "rank_ic": 0.0, "rank_icir": 0.0,
                 "n_days": 0, "error": "empty data"}
 
+    # II-1: guard column count before rename (invalid expression may return != 2 cols)
+    if feature_df.shape[1] != 2:
+        raise ValueError(
+            f"D.features returned {feature_df.shape[1]} columns, expected 2. "
+            f"Expression may be invalid: {expression[:80]}"
+        )
     feature_df.columns = ["factor", "label"]
     feature_df = feature_df.dropna()
 
@@ -118,42 +127,43 @@ def _compute_ic(
     rank_ics: list[float] = []
 
     for _date, group in feature_df.groupby(level="datetime"):
-        if len(group) < min_valid_days:
+        if len(group) < min_cross_section_size:
             continue
         f = group["factor"].values.astype(float)
         r = group["label"].values.astype(float)
 
-        # Remove inf/nan after alignment
         mask = np.isfinite(f) & np.isfinite(r)
         f, r = f[mask], r[mask]
-        if len(f) < min_valid_days:
+        if len(f) < min_cross_section_size:
             continue
 
-        # Pearson IC
         corr_mat = np.corrcoef(f, r)
         ic = float(corr_mat[0, 1])
         if not np.isnan(ic):
             ics.append(ic)
 
-        # Spearman RankIC
         rho, _ = spearmanr(f, r)
         if not np.isnan(rho):
             rank_ics.append(float(rho))
 
-    if not ics:
+    # CB-3: require minimum date count before computing ICIR to prevent
+    # std=0 (single sample) from producing ICIR in the billions.
+    if len(ics) < _MIN_IC_DATES:
         return {"ic": 0.0, "icir": 0.0, "rank_ic": 0.0, "rank_icir": 0.0,
-                "n_days": 0, "error": "no valid dates"}
+                "n_days": len(ics),
+                "error": f"too few valid dates ({len(ics)} < {_MIN_IC_DATES})"}
 
     ic_mean = float(np.mean(ics))
-    ic_std  = float(np.std(ics))
+    # MI-4: use sample std (ddof=1) — matches standard ICIR formula
+    ic_std   = float(np.std(ics,      ddof=1))
     ric_mean = float(np.mean(rank_ics)) if rank_ics else 0.0
-    ric_std  = float(np.std(rank_ics))  if rank_ics else 1.0
+    ric_std  = float(np.std(rank_ics, ddof=1)) if len(rank_ics) > 1 else 1.0
 
     return {
-        "ic":       round(ic_mean,  6),
-        "icir":     round(ic_mean / (ic_std  + 1e-10), 4),
-        "rank_ic":  round(ric_mean, 6),
+        "ic":        round(ic_mean,  6),
+        "icir":      round(ic_mean  / (ic_std  + 1e-10), 4),
+        "rank_ic":   round(ric_mean, 6),
         "rank_icir": round(ric_mean / (ric_std + 1e-10), 4),
-        "n_days":   len(ics),
-        "error":    None,
+        "n_days":    len(ics),
+        "error":     None,
     }

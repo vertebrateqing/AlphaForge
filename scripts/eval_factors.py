@@ -46,7 +46,13 @@ def main() -> None:
     args = parser.parse_args()
 
     cfg = RunConfig.from_json(args.config)
-    expressions: list[str] = json.loads(args.factors)
+    try:
+        expressions: list[str] = json.loads(args.factors)
+    except json.JSONDecodeError as exc:
+        print(f"ERROR: --factors must be a valid JSON array of strings.", file=sys.stderr)
+        print(f"  Got: {args.factors!r}", file=sys.stderr)
+        print(f"  {exc}", file=sys.stderr)
+        sys.exit(1)
     out_dir = Path(args.out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
 

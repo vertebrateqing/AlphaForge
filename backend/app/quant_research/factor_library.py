@@ -100,8 +100,12 @@ class FactorLibrary:
         if self.path.exists():
             try:
                 return json.loads(self.path.read_text(encoding="utf-8"))
-            except Exception:
-                pass
+            except Exception as exc:
+                # MI-2: warn loudly — silent reset would lose all discovered factors
+                logger.warning(
+                    "factor_library.json at %s is corrupted (%s) — starting empty. "
+                    "Back up or inspect the file before continuing.", self.path, exc
+                )
         return {
             "metadata": {
                 "created_at": datetime.now(timezone.utc).isoformat(),

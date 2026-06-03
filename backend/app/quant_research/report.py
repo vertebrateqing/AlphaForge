@@ -21,18 +21,18 @@ def build_report(
     pred: pd.Series,
     metrics: dict[str, Any],
     output_dir: Path,
+    effective_topk: int | None = None,
 ) -> Path:
     """Generate a Markdown report and write it to output_dir/report.md.
 
     Args:
-        config:     RunConfig for this run (used for header metadata)
-        port_df:    Daily portfolio DataFrame with columns [return, bench, account].
-                    Index is datetime.
-        pred:       Prediction Series indexed by (datetime, instrument).
-        metrics:    Dict with keys: annualized_return, sharpe_ratio, max_drawdown,
-                    information_ratio, win_rate, and optionally ann_bench, ann_exc,
-                    ret_vol, cum_val.
-        output_dir: Directory where report.md will be written.
+        config:         RunConfig for this run (used for header metadata)
+        port_df:        Daily portfolio DataFrame with columns [return, bench, account].
+        pred:           Prediction Series indexed by (datetime, instrument).
+        metrics:        Dict with keys: annualized_return, sharpe_ratio, etc.
+        output_dir:     Directory where report.md will be written.
+        effective_topk: LE-4 fix — actual topk used in backtest after P1 position cap
+                        may increase config.topk.  Defaults to config.topk if None.
 
     Returns:
         Path to the written report.md file.
@@ -57,7 +57,9 @@ def build_report(
     monthly_data = _compute_monthly(port_df, config.account)
 
     # ── Stage 7.4: Monthly holdings simulation ────────────────────────────
-    monthly_holdings = _simulate_holdings(pred, config.topk, config.n_drop)
+    # LE-4 fix: use effective_topk (may differ from config.topk after P1 cap)
+    _topk = effective_topk if effective_topk is not None else config.topk
+    monthly_holdings = _simulate_holdings(pred, _topk, config.n_drop)
 
     # ── Stage 7.5: Key-date model score snapshots ─────────────────────────
     test_dates = sorted(pred.index.get_level_values("datetime").unique())
@@ -72,7 +74,8 @@ def build_report(
         "",
         f"**Run ID**: `{config.run_id}`  ",
         f"**生成时间**: {datetime.now().strftime('%Y-%m-%d %H:%M')}  ",
-        f"**配置**: topk={config.topk}, n_drop={config.n_drop}, "
+        f"**配置**: topk={_topk}{f' (P1调整自{config.topk})' if _topk != config.topk else ''}, "
+        f"n_drop={config.n_drop}, "
         f"lr={config.model_params.get('learning_rate')}, "
         f"n_est={config.model_params.get('n_estimators')}, "
         f"account={config.account:,.0f}元  ",

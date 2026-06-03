@@ -136,16 +136,18 @@ def run(config: RunConfig) -> dict[str, Any]:
     _log(f"  共加载 {len(bars_dict)}/{len(universe_raw)} 只  耗时 {time.time()-t1:.1f}s")
 
     # ── P0: Filter untradeable stocks ─────────────────────────────────────
-    if config.filter_st or config.filter_suspended or config.filter_new_listing:
-        bars_dict, excl = filter_tradeable_universe(
-            bars_dict,
-            filter_st=config.filter_st,
-            filter_suspended=config.filter_suspended,
-            filter_new_listing=config.filter_new_listing,
-            min_price=config.min_price,
-            min_avg_volume_m=config.min_avg_volume_m,
-        )
-        total_excl = sum(len(v) for v in excl.values())
+    # LE-3 fix: always call filter even if boolean flags are all False — numeric
+    # filters (min_price, min_avg_volume_m) must still apply unconditionally.
+    bars_dict, excl = filter_tradeable_universe(
+        bars_dict,
+        filter_st=config.filter_st,
+        filter_suspended=config.filter_suspended,
+        filter_new_listing=config.filter_new_listing,
+        min_price=config.min_price,
+        min_avg_volume_m=config.min_avg_volume_m,
+    )
+    total_excl = sum(len(v) for v in excl.values())
+    if total_excl:
         _log(f"  P0 过滤: 剩余 {len(bars_dict)} 只（排除 {total_excl} 只）")
         for reason, codes in excl.items():
             if codes:
@@ -435,6 +437,7 @@ def run(config: RunConfig) -> dict[str, Any]:
         pred=pred,
         metrics=metrics,
         output_dir=output_dir,
+        effective_topk=effective_topk,  # LE-4 fix
     )
     _log(f"  报告已保存: {report_path}")
 
@@ -447,10 +450,13 @@ def run(config: RunConfig) -> dict[str, Any]:
         "win_rate":          win_rate,
         "report_path":       str(report_path),
     }
-    (output_dir / "metrics.json").write_text(
-        json.dumps(public_metrics, indent=2, ensure_ascii=False),
-        encoding="utf-8",
-    )
+    _metrics_json = json.dumps(public_metrics, indent=2, ensure_ascii=False)
+    (output_dir / "metrics.json").write_text(_metrics_json, encoding="utf-8")
+    # CB-2 fix: also write to runs/current/ so the skill can read a stable path
+    # regardless of the run_id.
+    _current_dir = _RUNS_DIR / "current"
+    _current_dir.mkdir(parents=True, exist_ok=True)
+    (_current_dir / "metrics.json").write_text(_metrics_json, encoding="utf-8")
 
     total_elapsed = time.time() - pipeline_start
     _log(f"Pipeline 全部完成  总耗时 {total_elapsed:.1f}s")
