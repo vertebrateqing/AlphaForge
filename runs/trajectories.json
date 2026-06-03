@@ -1,9 +1,1270 @@
 {
   "metadata": {
     "version": "1.0",
-    "total": 0,
-    "best_trajectory_id": null,
-    "best_rank_icir": 0.0
+    "total": 30,
+    "best_trajectory_id": "traj_20260603T052454Z",
+    "best_rank_icir": -0.1468
   },
-  "trajectories": {}
+  "trajectories": {
+    "traj_20260603T052020Z": {
+      "trajectory_id": "traj_20260603T052020Z",
+      "iteration": 1,
+      "phase": "original",
+      "hypothesis": "成交量质量：单日成交额相对近期均值的异常程度，捕捉资金涌入/撤出信号",
+      "expressions": [
+        "$volume*$close/Mean($volume*$close,10)-1",
+        "Log($volume*$close/Mean($volume*$close,20)+1)"
+      ],
+      "ic_results": [
+        {
+          "ic": 0.002462,
+          "icir": 0.0192,
+          "rank_ic": -0.004295,
+          "rank_icir": -0.0321,
+          "n_days": 1919,
+          "error": null,
+          "expression": "$volume*$close/Mean($volume*$close,10)-1"
+        },
+        {
+          "ic": 0.003035,
+          "icir": 0.0222,
+          "rank_ic": -0.004888,
+          "rank_icir": -0.0344,
+          "n_days": 1919,
+          "error": null,
+          "expression": "Log($volume*$close/Mean($volume*$close,20)+1)"
+        }
+      ],
+      "best_rank_icir": -0.0344,
+      "accepted_count": 0,
+      "feedback": {
+        "signal_type": "liquidity",
+        "market_mechanism": "A股散户集中买入后往往出现短期反转，成交额异常高预示情绪过热",
+        "mutation_directions": [
+          "加入方向过滤：成交额异常且价格上涨vs下跌",
+          "用更短窗口捕捉更快的情绪反转"
+        ]
+      },
+      "parent_ids": [],
+      "created_at": "2026-06-03T05:20:34.744197+00:00"
+    },
+    "traj_20260603T052034Z": {
+      "trajectory_id": "traj_20260603T052034Z",
+      "iteration": 2,
+      "phase": "original",
+      "hypothesis": "开盘跳空方向：今日开盘相对昨日收盘的缺口，测试跳空延续vs回补效应",
+      "expressions": [
+        "$open/Ref($close,1)-1",
+        "Sign($open/Ref($close,1)-1)*Power(Abs($open/Ref($close,1)-1),0.5)"
+      ],
+      "ic_results": [
+        {
+          "ic": 0.018747,
+          "icir": 0.1222,
+          "rank_ic": 0.006189,
+          "rank_icir": 0.0441,
+          "n_days": 1919,
+          "error": null,
+          "expression": "$open/Ref($close,1)-1"
+        },
+        {
+          "ic": 0.011582,
+          "icir": 0.0853,
+          "rank_ic": 0.006189,
+          "rank_icir": 0.0441,
+          "n_days": 1919,
+          "error": null,
+          "expression": "Sign($open/Ref($close,1)-1)*Power(Abs($open/Ref($close,1)-1),0.5)"
+        }
+      ],
+      "best_rank_icir": 0.0441,
+      "accepted_count": 0,
+      "feedback": {
+        "signal_type": "intraday",
+        "market_mechanism": "A股隔夜信息差导致开盘跳空，散户追涨/追跌后往往在当日内回补",
+        "mutation_directions": [
+          "区分跳空幅度：小缺口延续大缺口回补",
+          "结合成交量确认跳空方向的真实性"
+        ]
+      },
+      "parent_ids": [],
+      "created_at": "2026-06-03T05:20:48.248078+00:00"
+    },
+    "traj_20260603T052048Z": {
+      "trajectory_id": "traj_20260603T052048Z",
+      "iteration": 3,
+      "phase": "original",
+      "hypothesis": "短期赢率：近N日上涨天数占比，衡量持续上涨的一致性",
+      "expressions": [
+        "Sum(Greater($close-Ref($close,1),0),10)/10",
+        "Sum(Greater($close-Ref($close,1),0),5)/5"
+      ],
+      "ic_results": [
+        {
+          "ic": -0.001049,
+          "icir": -0.0075,
+          "rank_ic": -0.021986,
+          "rank_icir": -0.096,
+          "n_days": 1919,
+          "error": null,
+          "expression": "Sum(Greater($close-Ref($close,1),0),10)/10"
+        },
+        {
+          "ic": -0.002018,
+          "icir": -0.0148,
+          "rank_ic": -0.022905,
+          "rank_icir": -0.1085,
+          "n_days": 1919,
+          "error": null,
+          "expression": "Sum(Greater($close-Ref($close,1),0),5)/5"
+        }
+      ],
+      "best_rank_icir": -0.1085,
+      "accepted_count": 1,
+      "feedback": {
+        "signal_type": "momentum",
+        "market_mechanism": "持续上涨的股票短期动量较强，但过高赢率可能触发获利了结",
+        "mutation_directions": [
+          "加权赢率：大涨日权重更高",
+          "与成交量结合：赢率高+量增才算真正强势"
+        ]
+      },
+      "parent_ids": [],
+      "created_at": "2026-06-03T05:21:01.654100+00:00"
+    },
+    "traj_20260603T052101Z": {
+      "trajectory_id": "traj_20260603T052101Z",
+      "iteration": 4,
+      "phase": "original",
+      "hypothesis": "价格加速度：短期斜率与长期斜率的比值，判断趋势是否在加速",
+      "expressions": [
+        "Slope($close,5)/(Slope($close,20)+0.0001)",
+        "(Mean($close,3)-Mean($close,10))/(Mean($close,10)-Mean($close,30)+0.0001)"
+      ],
+      "ic_results": [
+        {
+          "ic": -0.003074,
+          "icir": -0.047,
+          "rank_ic": -0.005182,
+          "rank_icir": -0.0485,
+          "n_days": 1919,
+          "error": null,
+          "expression": "Slope($close,5)/(Slope($close,20)+0.0001)"
+        },
+        {
+          "ic": 0.009946,
+          "icir": 0.1055,
+          "rank_ic": -0.002437,
+          "rank_icir": -0.0235,
+          "n_days": 1919,
+          "error": null,
+          "expression": "(Mean($close,3)-Mean($close,10))/(Mean($close,10)-Mean($close,30)+0.0001)"
+        }
+      ],
+      "best_rank_icir": -0.0485,
+      "accepted_count": 0,
+      "feedback": {
+        "signal_type": "momentum",
+        "market_mechanism": "趋势加速（短期斜率>长期斜率）往往预示动量延续；减速则预示反转",
+        "mutation_directions": [
+          "测试加速转减速的拐点识别",
+          "加入波动率归一化防止高波动股票主导"
+        ]
+      },
+      "parent_ids": [],
+      "created_at": "2026-06-03T05:21:15.820078+00:00"
+    },
+    "traj_20260603T052115Z": {
+      "trajectory_id": "traj_20260603T052115Z",
+      "iteration": 5,
+      "phase": "original",
+      "hypothesis": "上影线/下影线比：日内高点和低点的分布，反映多空博弈格局",
+      "expressions": [
+        "($high-$close)/($high-$low+0.001)",
+        "($close-$low)/($high-$low+0.001)"
+      ],
+      "ic_results": [
+        {
+          "ic": -0.002624,
+          "icir": -0.0178,
+          "rank_ic": 0.002431,
+          "rank_icir": 0.0153,
+          "n_days": 1919,
+          "error": null,
+          "expression": "($high-$close)/($high-$low+0.001)"
+        },
+        {
+          "ic": -0.002623,
+          "icir": -0.0178,
+          "rank_ic": -0.004294,
+          "rank_icir": -0.0272,
+          "n_days": 1919,
+          "error": null,
+          "expression": "($close-$low)/($high-$low+0.001)"
+        }
+      ],
+      "best_rank_icir": -0.0272,
+      "accepted_count": 0,
+      "feedback": {
+        "signal_type": "intraday",
+        "market_mechanism": "长上影线（收盘接近低点）表示卖压大；长下影线表示支撑强，后者可能预示反弹",
+        "mutation_directions": [
+          "用滚动均值平滑单日噪声",
+          "上影线比率的5日均值"
+        ]
+      },
+      "parent_ids": [],
+      "created_at": "2026-06-03T05:21:29.475086+00:00"
+    },
+    "traj_20260603T052129Z": {
+      "trajectory_id": "traj_20260603T052129Z",
+      "iteration": 6,
+      "phase": "original",
+      "hypothesis": "VWAP背离：收盘价相对成交量加权均价的偏差，机构vs散户定价差异",
+      "expressions": [
+        "$close/$vwap-1",
+        "Mean($close,3)/Mean($vwap,3)-1"
+      ],
+      "ic_results": [
+        {
+          "ic": 0.003496,
+          "icir": 0.0197,
+          "rank_ic": -0.004353,
+          "rank_icir": -0.0233,
+          "n_days": 1919,
+          "error": null,
+          "expression": "$close/$vwap-1"
+        },
+        {
+          "ic": 0.003954,
+          "icir": 0.022,
+          "rank_ic": -0.009549,
+          "rank_icir": -0.0512,
+          "n_days": 1919,
+          "error": null,
+          "expression": "Mean($close,3)/Mean($vwap,3)-1"
+        }
+      ],
+      "best_rank_icir": -0.0512,
+      "accepted_count": 0,
+      "feedback": {
+        "signal_type": "liquidity",
+        "market_mechanism": "收盘高于VWAP说明尾盘买盘强；持续高于VWAP可能是机构托盘或散户追高",
+        "mutation_directions": [
+          "VWAP偏差的持续性：连续N日方向",
+          "偏差幅度分位数"
+        ]
+      },
+      "parent_ids": [],
+      "created_at": "2026-06-03T05:21:43.218937+00:00"
+    },
+    "traj_20260603T052143Z": {
+      "trajectory_id": "traj_20260603T052143Z",
+      "iteration": 7,
+      "phase": "original",
+      "hypothesis": "成交量一致性：成交量方向与价格方向是否一致，量价配合度",
+      "expressions": [
+        "Sign($close-Ref($close,1))*Sign($volume-Ref($volume,1))",
+        "Mean(Sign($close-Ref($close,1))*Sign($volume-Ref($volume,1)),10)"
+      ],
+      "ic_results": [
+        {
+          "ic": -0.000246,
+          "icir": -0.0028,
+          "rank_ic": -0.00491,
+          "rank_icir": -0.0516,
+          "n_days": 1919,
+          "error": null,
+          "expression": "Sign($close-Ref($close,1))*Sign($volume-Ref($volume,1))"
+        },
+        {
+          "ic": -0.004724,
+          "icir": -0.0439,
+          "rank_ic": -0.012733,
+          "rank_icir": -0.1103,
+          "n_days": 1919,
+          "error": null,
+          "expression": "Mean(Sign($close-Ref($close,1))*Sign($volume-Ref($volume,1)),10)"
+        }
+      ],
+      "best_rank_icir": -0.1103,
+      "accepted_count": 1,
+      "feedback": {
+        "signal_type": "volume_price",
+        "market_mechanism": "量价同向（涨时放量跌时缩量）是健康趋势；量价背离是趋势转折的早期信号",
+        "mutation_directions": [
+          "连续N日量价配合天数",
+          "量价配合度与后续收益的非线性关系"
+        ]
+      },
+      "parent_ids": [],
+      "created_at": "2026-06-03T05:21:56.875701+00:00"
+    },
+    "traj_20260603T052156Z": {
+      "trajectory_id": "traj_20260603T052156Z",
+      "iteration": 8,
+      "phase": "original",
+      "hypothesis": "波动率趋势：当前波动率相对历史均值的变化方向",
+      "expressions": [
+        "Slope(Std($close,5),10)/Mean(Std($close,5),20)",
+        "Std($close,5)/Std($close,20)-1"
+      ],
+      "ic_results": [
+        {
+          "ic": 0.00366,
+          "icir": 0.0299,
+          "rank_ic": -0.000155,
+          "rank_icir": -0.0012,
+          "n_days": 1919,
+          "error": null,
+          "expression": "Slope(Std($close,5),10)/Mean(Std($close,5),20)"
+        },
+        {
+          "ic": 0.000521,
+          "icir": 0.0046,
+          "rank_ic": -0.002906,
+          "rank_icir": -0.0226,
+          "n_days": 1919,
+          "error": null,
+          "expression": "Std($close,5)/Std($close,20)-1"
+        }
+      ],
+      "best_rank_icir": -0.0226,
+      "accepted_count": 0,
+      "feedback": {
+        "signal_type": "volatility",
+        "market_mechanism": "波动率上升预示不确定性增加，机构往往在波动率低位买入高位卖出",
+        "mutation_directions": [
+          "波动率压缩后的突破信号",
+          "高波动率持续期的均值回归"
+        ]
+      },
+      "parent_ids": [],
+      "created_at": "2026-06-03T05:22:10.569017+00:00"
+    },
+    "traj_20260603T052210Z": {
+      "trajectory_id": "traj_20260603T052210Z",
+      "iteration": 9,
+      "phase": "original",
+      "hypothesis": "价格相对高低区间位置（%B）：收盘在N日高低区间内的相对位置",
+      "expressions": [
+        "($close-Min($close,20))/(Max($close,20)-Min($close,20)+0.001)",
+        "($close-Min($close,10))/(Max($close,10)-Min($close,10)+0.001)"
+      ],
+      "ic_results": [
+        {
+          "ic": 0.007315,
+          "icir": 0.0422,
+          "rank_ic": -0.005279,
+          "rank_icir": -0.0269,
+          "n_days": 1919,
+          "error": null,
+          "expression": "($close-Min($close,20))/(Max($close,20)-Min($close,20)+0.001)"
+        },
+        {
+          "ic": 0.004325,
+          "icir": 0.0261,
+          "rank_ic": -0.008048,
+          "rank_icir": -0.0429,
+          "n_days": 1919,
+          "error": null,
+          "expression": "($close-Min($close,10))/(Max($close,10)-Min($close,10)+0.001)"
+        }
+      ],
+      "best_rank_icir": -0.0429,
+      "accepted_count": 0,
+      "feedback": {
+        "signal_type": "reversion",
+        "market_mechanism": "接近20日高点（%B接近1）往往面临阻力；接近低点往往获得支撑，均值回归效应",
+        "mutation_directions": [
+          "%B极值区域的非线性信号",
+          "%B与成交量结合判断突破vs假突破"
+        ]
+      },
+      "parent_ids": [],
+      "created_at": "2026-06-03T05:22:24.145117+00:00"
+    },
+    "traj_20260603T052224Z": {
+      "trajectory_id": "traj_20260603T052224Z",
+      "iteration": 10,
+      "phase": "original",
+      "hypothesis": "日内振幅的趋势：近期日内波幅是否在扩大，反映市场情绪变化",
+      "expressions": [
+        "Mean(($high-$low)/Ref($close,1),3)/Mean(($high-$low)/Ref($close,1),20)-1",
+        "Slope(($high-$low)/Ref($close,1),10)"
+      ],
+      "ic_results": [
+        {
+          "ic": 0.003358,
+          "icir": 0.027,
+          "rank_ic": -0.002947,
+          "rank_icir": -0.022,
+          "n_days": 1919,
+          "error": null,
+          "expression": "Mean(($high-$low)/Ref($close,1),3)/Mean(($high-$low)/Ref($close,1),20)-1"
+        },
+        {
+          "ic": 0.003677,
+          "icir": 0.0245,
+          "rank_ic": 0.001055,
+          "rank_icir": 0.0075,
+          "n_days": 1919,
+          "error": null,
+          "expression": "Slope(($high-$low)/Ref($close,1),10)"
+        }
+      ],
+      "best_rank_icir": -0.022,
+      "accepted_count": 0,
+      "feedback": {
+        "signal_type": "volatility",
+        "market_mechanism": "日内振幅持续扩大往往伴随资金博弈加剧，短期内容易出现方向性选择",
+        "mutation_directions": [
+          "振幅扩大方向（向上突破vs向下突破）",
+          "振幅扩大后第1-3日的后续表现"
+        ]
+      },
+      "parent_ids": [],
+      "created_at": "2026-06-03T05:22:38.340549+00:00"
+    },
+    "traj_20260603T052238Z": {
+      "trajectory_id": "traj_20260603T052238Z",
+      "iteration": 11,
+      "phase": "original",
+      "hypothesis": "尾盘力量：最后1小时的价格变动方向，机构尾盘操作信号",
+      "expressions": [
+        "$close/$vwap-1",
+        "2*$close-$high-$low"
+      ],
+      "ic_results": [
+        {
+          "ic": 0.003496,
+          "icir": 0.0197,
+          "rank_ic": -0.004353,
+          "rank_icir": -0.0233,
+          "n_days": 1919,
+          "error": null,
+          "expression": "$close/$vwap-1"
+        },
+        {
+          "ic": -0.002851,
+          "icir": -0.0225,
+          "rank_ic": -0.004523,
+          "rank_icir": -0.0245,
+          "n_days": 1919,
+          "error": null,
+          "expression": "2*$close-$high-$low"
+        }
+      ],
+      "best_rank_icir": -0.0245,
+      "accepted_count": 0,
+      "feedback": {
+        "signal_type": "intraday",
+        "market_mechanism": "CCI类指标，2C-H-L>0表示收盘偏向高位，尾盘买盘较强",
+        "mutation_directions": [
+          "与成交量权重结合",
+          "尾盘力量持续N日的强化信号"
+        ]
+      },
+      "parent_ids": [],
+      "created_at": "2026-06-03T05:22:52.365378+00:00"
+    },
+    "traj_20260603T052252Z": {
+      "trajectory_id": "traj_20260603T052252Z",
+      "iteration": 12,
+      "phase": "original",
+      "hypothesis": "换手率代理：成交量与价格乘积的N日变化率，捕捉资金活跃度",
+      "expressions": [
+        "Slope($volume,5)/(Mean($volume,20)+1)",
+        "(Mean($volume,5)-Mean($volume,20))/Std($volume,20)"
+      ],
+      "ic_results": [
+        {
+          "ic": -0.003037,
+          "icir": -0.0246,
+          "rank_ic": -0.00495,
+          "rank_icir": -0.0397,
+          "n_days": 1919,
+          "error": null,
+          "expression": "Slope($volume,5)/(Mean($volume,20)+1)"
+        },
+        {
+          "ic": 0.003058,
+          "icir": 0.0245,
+          "rank_ic": -0.003539,
+          "rank_icir": -0.0268,
+          "n_days": 1919,
+          "error": null,
+          "expression": "(Mean($volume,5)-Mean($volume,20))/Std($volume,20)"
+        }
+      ],
+      "best_rank_icir": -0.0397,
+      "accepted_count": 0,
+      "feedback": {
+        "signal_type": "liquidity",
+        "market_mechanism": "成交量突然增加（换手率飙升）往往是主力进出场信号，需配合价格方向判断意图",
+        "mutation_directions": [
+          "成交量Z分数的方向性",
+          "量增价跌 vs 量增价涨的分类信号"
+        ]
+      },
+      "parent_ids": [],
+      "created_at": "2026-06-03T05:23:06.107512+00:00"
+    },
+    "traj_20260603T052306Z": {
+      "trajectory_id": "traj_20260603T052306Z",
+      "iteration": 13,
+      "phase": "mutation",
+      "hypothesis": "MUTATION-波动率方向性：区分波动率扩大时价格向上vs向下，捕捉定向信号",
+      "expressions": [
+        "Sign($close-Ref($close,1))*Std($close,5)/Mean($close,5)",
+        "If(Greater($close,Mean($close,5)),Std($close,5),-Std($close,5))/Mean($close,5)"
+      ],
+      "ic_results": [
+        {
+          "ic": 0.009497,
+          "icir": 0.0624,
+          "rank_ic": -0.00127,
+          "rank_icir": -0.0075,
+          "n_days": 1919,
+          "error": null,
+          "expression": "Sign($close-Ref($close,1))*Std($close,5)/Mean($close,5)"
+        },
+        {
+          "expression": "If(Greater($close,Mean($close,5)),Std($close,5),-Std($close,5))/Mean($close,5)",
+          "ic": 0.0,
+          "icir": 0.0,
+          "rank_ic": 0.0,
+          "rank_icir": 0.0,
+          "n_days": 0,
+          "error": "bad operand type for unary -: 'Std'"
+        }
+      ],
+      "best_rank_icir": -0.0075,
+      "accepted_count": 0,
+      "feedback": {
+        "signal_type": "directional_volatility",
+        "market_mechanism": "向上突破时的高波动率与向下突破时含义不同，方向性波动率分离两类情况",
+        "mutation_directions": [
+          "加入时间衰减权重",
+          "条件波动率vs无条件波动率的比较"
+        ]
+      },
+      "parent_ids": [],
+      "created_at": "2026-06-03T05:23:18.876045+00:00"
+    },
+    "traj_20260603T052318Z": {
+      "trajectory_id": "traj_20260603T052318Z",
+      "iteration": 14,
+      "phase": "mutation",
+      "hypothesis": "MUTATION-量价背离强度：量价不一致的程度和持续性",
+      "expressions": [
+        "Mean(($close-Ref($close,1))*($volume-Ref($volume,1))<0,10)/10",
+        "Corr(Sign($close-Ref($close,1)),Sign($volume-Ref($volume,1)),10)"
+      ],
+      "ic_results": [
+        {
+          "ic": 0.003361,
+          "icir": 0.0322,
+          "rank_ic": 0.009809,
+          "rank_icir": 0.086,
+          "n_days": 1919,
+          "error": null,
+          "expression": "Mean(($close-Ref($close,1))*($volume-Ref($volume,1))<0,10)/10"
+        },
+        {
+          "ic": -0.003465,
+          "icir": -0.0321,
+          "rank_ic": -0.012619,
+          "rank_icir": -0.1081,
+          "n_days": 1919,
+          "error": null,
+          "expression": "Corr(Sign($close-Ref($close,1)),Sign($volume-Ref($volume,1)),10)"
+        }
+      ],
+      "best_rank_icir": -0.1081,
+      "accepted_count": 1,
+      "feedback": {
+        "signal_type": "divergence",
+        "market_mechanism": "量价背离天数越多，累积的不平衡压力越大，最终方向性修复的幅度也越大",
+        "mutation_directions": [
+          "背离持续期与反转幅度的关系",
+          "选择背离期结束时点的信号"
+        ]
+      },
+      "parent_ids": [],
+      "created_at": "2026-06-03T05:23:32.675825+00:00"
+    },
+    "traj_20260603T052332Z": {
+      "trajectory_id": "traj_20260603T052332Z",
+      "iteration": 15,
+      "phase": "mutation",
+      "hypothesis": "MUTATION-日内结构持续性：连续多日日内结构方向的一致性",
+      "expressions": [
+        "Mean(($close-$open)/($high-$low+0.001),5)",
+        "Sum(Greater($close,$open),5)/5"
+      ],
+      "ic_results": [
+        {
+          "ic": 0.00234,
+          "icir": 0.0144,
+          "rank_ic": -0.008745,
+          "rank_icir": -0.0483,
+          "n_days": 1919,
+          "error": null,
+          "expression": "Mean(($close-$open)/($high-$low+0.001),5)"
+        },
+        {
+          "ic": -0.001378,
+          "icir": -0.0143,
+          "rank_ic": -0.015721,
+          "rank_icir": -0.0705,
+          "n_days": 1919,
+          "error": null,
+          "expression": "Sum(Greater($close,$open),5)/5"
+        }
+      ],
+      "best_rank_icir": -0.0705,
+      "accepted_count": 0,
+      "feedback": {
+        "signal_type": "intraday_persistence",
+        "market_mechanism": "连续多日阳线（收盘高于开盘）表示持续买压，但也可能是超买信号",
+        "mutation_directions": [
+          "连续阳线后的第1-2日平均收益",
+          "阳线与成交量配合的更高质量信号"
+        ]
+      },
+      "parent_ids": [],
+      "created_at": "2026-06-03T05:23:46.494980+00:00"
+    },
+    "traj_20260603T052346Z": {
+      "trajectory_id": "traj_20260603T052346Z",
+      "iteration": 16,
+      "phase": "mutation",
+      "hypothesis": "MUTATION-成交额异常与价格方向的交叉：量增时价格的涨跌情况",
+      "expressions": [
+        "If(Greater($volume*$close,Mean($volume*$close,10)),$close-Ref($close,1),0)/Ref($close,1)",
+        "Sign($close-Ref($close,1))*Log($volume*$close/Mean($volume*$close,5)+1)"
+      ],
+      "ic_results": [
+        {
+          "ic": 0.010732,
+          "icir": 0.06,
+          "rank_ic": -0.003936,
+          "rank_icir": -0.0212,
+          "n_days": 1919,
+          "error": null,
+          "expression": "If(Greater($volume*$close,Mean($volume*$close,10)),$close-Ref($close,1),0)/Ref($close,1)"
+        },
+        {
+          "ic": 0.003194,
+          "icir": 0.0227,
+          "rank_ic": -0.003278,
+          "rank_icir": -0.0216,
+          "n_days": 1919,
+          "error": null,
+          "expression": "Sign($close-Ref($close,1))*Log($volume*$close/Mean($volume*$close,5)+1)"
+        }
+      ],
+      "best_rank_icir": -0.0216,
+      "accepted_count": 0,
+      "feedback": {
+        "signal_type": "volume_directional",
+        "market_mechanism": "量增价涨是真正的需求增加；量增价跌是供给过剩或主力出货",
+        "mutation_directions": [
+          "加入近N日量增方向的连续性",
+          "区分小市值vs大市值股票的不同表现"
+        ]
+      },
+      "parent_ids": [],
+      "created_at": "2026-06-03T05:23:59.881350+00:00"
+    },
+    "traj_20260603T052359Z": {
+      "trajectory_id": "traj_20260603T052359Z",
+      "iteration": 17,
+      "phase": "mutation",
+      "hypothesis": "MUTATION-%B极值信号：处于极端位置（高于0.9或低于0.1）时的信号",
+      "expressions": [
+        "Power($close-Min($close,20),2)/(Power(Max($close,20)-Min($close,20),2)+0.0001)",
+        "Abs(($close-Min($close,20))/(Max($close,20)-Min($close,20)+0.001)-0.5)"
+      ],
+      "ic_results": [
+        {
+          "ic": 0.008208,
+          "icir": 0.0479,
+          "rank_ic": -0.005252,
+          "rank_icir": -0.0268,
+          "n_days": 1919,
+          "error": null,
+          "expression": "Power($close-Min($close,20),2)/(Power(Max($close,20)-Min($close,20),2)+0.0001)"
+        },
+        {
+          "ic": 0.00443,
+          "icir": 0.0412,
+          "rank_ic": 8e-06,
+          "rank_icir": 0.0001,
+          "n_days": 1919,
+          "error": null,
+          "expression": "Abs(($close-Min($close,20))/(Max($close,20)-Min($close,20)+0.001)-0.5)"
+        }
+      ],
+      "best_rank_icir": -0.0268,
+      "accepted_count": 0,
+      "feedback": {
+        "signal_type": "extreme_position",
+        "market_mechanism": "极端价格位置的非线性效应：越接近极端，均值回归压力越大",
+        "mutation_directions": [
+          "结合时间：在高位停留越久反转越强",
+          "与波动率乘积：高位高波动更危险"
+        ]
+      },
+      "parent_ids": [],
+      "created_at": "2026-06-03T05:24:13.374652+00:00"
+    },
+    "traj_20260603T052413Z": {
+      "trajectory_id": "traj_20260603T052413Z",
+      "iteration": 18,
+      "phase": "mutation",
+      "hypothesis": "MUTATION-开盘缺口回补：跳空后当日收盘是否回补缺口",
+      "expressions": [
+        "If(Greater($open,Ref($close,1)),Min($open-Ref($close,1),$close-Ref($close,1)),Max($open-Ref($close,1),$close-Ref($close,1)))/Ref($close,1)",
+        "($close-$open)/Abs($open-Ref($close,1)+0.001)*Sign($open-Ref($close,1))"
+      ],
+      "ic_results": [
+        {
+          "expression": "If(Greater($open,Ref($close,1)),Min($open-Ref($close,1),$close-Ref($close,1)),Max($open-Ref($close,1),$close-Ref($close,1)))/Ref($close,1)",
+          "ic": 0.0,
+          "icir": 0.0,
+          "rank_ic": 0.0,
+          "rank_icir": 0.0,
+          "n_days": 0,
+          "error": "window must be an integer 0 or greater"
+        },
+        {
+          "ic": -0.001062,
+          "icir": -0.0138,
+          "rank_ic": 0.000568,
+          "rank_icir": 0.0054,
+          "n_days": 1919,
+          "error": null,
+          "expression": "($close-$open)/Abs($open-Ref($close,1)+0.001)*Sign($open-Ref($close,1))"
+        }
+      ],
+      "best_rank_icir": 0.0054,
+      "accepted_count": 0,
+      "feedback": {
+        "signal_type": "gap_fill",
+        "market_mechanism": "跳空后当日价格走势反映了市场对缺口的真实看法：回补说明动力不足",
+        "mutation_directions": [
+          "跳空大小与回补概率的关系",
+          "隔日vs两日后的缺口回补效应"
+        ]
+      },
+      "parent_ids": [],
+      "created_at": "2026-06-03T05:24:26.307744+00:00"
+    },
+    "traj_20260603T052426Z": {
+      "trajectory_id": "traj_20260603T052426Z",
+      "iteration": 19,
+      "phase": "mutation",
+      "hypothesis": "MUTATION-赢率与波动率的比率：风险调整后的趋势持续性",
+      "expressions": [
+        "Sum(Greater($close-Ref($close,1),0),10)/10/Std($close,10)*Mean($close,10)",
+        "Sum(Greater($close-Ref($close,1),0),5)/5/(Std($close,5)/Mean($close,5)+0.001)"
+      ],
+      "ic_results": [
+        {
+          "ic": -0.002034,
+          "icir": -0.0198,
+          "rank_ic": -0.017689,
+          "rank_icir": -0.0875,
+          "n_days": 1919,
+          "error": null,
+          "expression": "Sum(Greater($close-Ref($close,1),0),10)/10/Std($close,10)*Mean($close,10)"
+        },
+        {
+          "ic": -0.002668,
+          "icir": -0.0249,
+          "rank_ic": -0.020028,
+          "rank_icir": -0.1025,
+          "n_days": 1919,
+          "error": null,
+          "expression": "Sum(Greater($close-Ref($close,1),0),5)/5/(Std($close,5)/Mean($close,5)+0.001)"
+        }
+      ],
+      "best_rank_icir": -0.1025,
+      "accepted_count": 1,
+      "feedback": {
+        "signal_type": "risk_adjusted_momentum",
+        "market_mechanism": "高赢率本身不够，必须是在低波动率环境下的高赢率才代表真正强势",
+        "mutation_directions": [
+          "赢率×成交量一致性的复合信号",
+          "不同市场环境下的赢率有效性"
+        ]
+      },
+      "parent_ids": [],
+      "created_at": "2026-06-03T05:24:40.184980+00:00"
+    },
+    "traj_20260603T052440Z": {
+      "trajectory_id": "traj_20260603T052440Z",
+      "iteration": 20,
+      "phase": "mutation",
+      "hypothesis": "MUTATION-换手率加速度：成交量变化率的变化，二阶导数信号",
+      "expressions": [
+        "Delta(Mean($volume,3)/Mean($volume,20),5)/(Mean($volume,20)+1)",
+        "Slope(Log($volume/Mean($volume,20)+1),5)"
+      ],
+      "ic_results": [
+        {
+          "ic": 0.010844,
+          "icir": 0.1065,
+          "rank_ic": -0.001365,
+          "rank_icir": -0.0123,
+          "n_days": 1919,
+          "error": null,
+          "expression": "Delta(Mean($volume,3)/Mean($volume,20),5)/(Mean($volume,20)+1)"
+        },
+        {
+          "ic": 0.000609,
+          "icir": 0.0051,
+          "rank_ic": -0.003064,
+          "rank_icir": -0.0246,
+          "n_days": 1919,
+          "error": null,
+          "expression": "Slope(Log($volume/Mean($volume,20)+1),5)"
+        }
+      ],
+      "best_rank_icir": -0.0246,
+      "accepted_count": 0,
+      "feedback": {
+        "signal_type": "volume_acceleration",
+        "market_mechanism": "成交量加速增加往往早于价格突破，提前捕捉资金进入节奏",
+        "mutation_directions": [
+          "成交量加速的方向验证（价格同向）",
+          "成交量加速的持续期限制"
+        ]
+      },
+      "parent_ids": [],
+      "created_at": "2026-06-03T05:24:54.242841+00:00"
+    },
+    "traj_20260603T052454Z": {
+      "trajectory_id": "traj_20260603T052454Z",
+      "iteration": 21,
+      "phase": "crossover",
+      "hypothesis": "CROSSOVER-波动率×量价：高波动率下的量价背离，双重确认的反转信号",
+      "expressions": [
+        "Std($close,5)/Mean($close,5)*Corr($close,$volume,10)",
+        "(($high-$low)/Ref($close,1))*Sign(Mean($close,3)-Mean($close,10))"
+      ],
+      "ic_results": [
+        {
+          "ic": -0.00252,
+          "icir": -0.0166,
+          "rank_ic": -0.023006,
+          "rank_icir": -0.1468,
+          "n_days": 1919,
+          "error": null,
+          "expression": "Std($close,5)/Mean($close,5)*Corr($close,$volume,10)"
+        },
+        {
+          "ic": -0.002182,
+          "icir": -0.0131,
+          "rank_ic": -0.01646,
+          "rank_icir": -0.0922,
+          "n_days": 1919,
+          "error": null,
+          "expression": "(($high-$low)/Ref($close,1))*Sign(Mean($close,3)-Mean($close,10))"
+        }
+      ],
+      "best_rank_icir": -0.1468,
+      "accepted_count": 1,
+      "feedback": {
+        "signal_type": "composite_contrarian",
+        "market_mechanism": "波动率高的同时量价背离，双重信号叠加的反转信号比单一信号更可靠",
+        "mutation_directions": [
+          "三重信号：波动率+量价背离+%B极值",
+          "时间窗口的最优配对"
+        ]
+      },
+      "parent_ids": [],
+      "created_at": "2026-06-03T05:25:08.006290+00:00"
+    },
+    "traj_20260603T052543Z": {
+      "trajectory_id": "traj_20260603T052543Z",
+      "iteration": 22,
+      "phase": "crossover",
+      "hypothesis": "CROSSOVER-尾盘力量×成交量：尾盘方向得到成交量支持的真实买卖意愿",
+      "expressions": [
+        "(2*$close-$high-$low)*$volume/Mean($volume,10)",
+        "(2*$close-$high-$low)/($high-$low+0.001)*Log($volume/Mean($volume,20)+1)"
+      ],
+      "ic_results": [
+        {
+          "ic": -0.001702,
+          "icir": -0.0137,
+          "rank_ic": -0.003772,
+          "rank_icir": -0.0206,
+          "n_days": 1919,
+          "error": null,
+          "expression": "(2*$close-$high-$low)*$volume/Mean($volume,10)"
+        },
+        {
+          "ic": 0.002229,
+          "icir": 0.0149,
+          "rank_ic": -0.001394,
+          "rank_icir": -0.0086,
+          "n_days": 1919,
+          "error": null,
+          "expression": "(2*$close-$high-$low)/($high-$low+0.001)*Log($volume/Mean($volume,20)+1)"
+        }
+      ],
+      "best_rank_icir": -0.0206,
+      "accepted_count": 0,
+      "feedback": {
+        "signal_type": "composite_momentum",
+        "market_mechanism": "尾盘力量（量能支持）代表机构的真实意图，比单纯的尾盘价格更可信",
+        "mutation_directions": [
+          "连续N日尾盘力量的累积效应",
+          "与隔日开盘跳空的配合"
+        ]
+      },
+      "parent_ids": [],
+      "created_at": "2026-06-03T05:25:57.117593+00:00"
+    },
+    "traj_20260603T052557Z": {
+      "trajectory_id": "traj_20260603T052557Z",
+      "iteration": 23,
+      "phase": "crossover",
+      "hypothesis": "CROSSOVER-赢率×成交额异常：持续上涨时成交额放大的质量验证",
+      "expressions": [
+        "Sum(Greater($close-Ref($close,1),0),5)/5*($volume*$close/Mean($volume*$close,10)-1)",
+        "Mean(Sign($close-Ref($close,1)),5)*Mean($volume*$close/Mean($volume*$close,5)-1,3)"
+      ],
+      "ic_results": [
+        {
+          "ic": 0.004365,
+          "icir": 0.0347,
+          "rank_ic": -0.003519,
+          "rank_icir": -0.0255,
+          "n_days": 1919,
+          "error": null,
+          "expression": "Sum(Greater($close-Ref($close,1),0),5)/5*($volume*$close/Mean($volume*$close,10)-1)"
+        },
+        {
+          "ic": 0.006341,
+          "icir": 0.0563,
+          "rank_ic": -0.003017,
+          "rank_icir": -0.0284,
+          "n_days": 1919,
+          "error": null,
+          "expression": "Mean(Sign($close-Ref($close,1)),5)*Mean($volume*$close/Mean($volume*$close,5)-1,3)"
+        }
+      ],
+      "best_rank_icir": -0.0284,
+      "accepted_count": 0,
+      "feedback": {
+        "signal_type": "quality_momentum",
+        "market_mechanism": "量增配合的持续上涨（质量动量）vs无量空涨，前者更可持续",
+        "mutation_directions": [
+          "质量动量阈值的非线性效应",
+          "与市场整体情绪指标结合"
+        ]
+      },
+      "parent_ids": [],
+      "created_at": "2026-06-03T05:26:10.532905+00:00"
+    },
+    "traj_20260603T052610Z": {
+      "trajectory_id": "traj_20260603T052610Z",
+      "iteration": 24,
+      "phase": "crossover",
+      "hypothesis": "CROSSOVER-振幅×换手率：成交活跃度与价格波动的联合衡量",
+      "expressions": [
+        "($high-$low)/Ref($close,1)*$volume/Mean($volume,20)",
+        "Mean(($high-$low)*$volume/Mean($volume,20),3)/Mean(($high-$low)*$volume/Mean($volume,20),20)-1"
+      ],
+      "ic_results": [
+        {
+          "ic": 0.003886,
+          "icir": 0.0252,
+          "rank_ic": -0.017928,
+          "rank_icir": -0.1033,
+          "n_days": 1919,
+          "error": null,
+          "expression": "($high-$low)/Ref($close,1)*$volume/Mean($volume,20)"
+        },
+        {
+          "ic": 0.001364,
+          "icir": 0.0111,
+          "rank_ic": -0.002012,
+          "rank_icir": -0.0152,
+          "n_days": 1919,
+          "error": null,
+          "expression": "Mean(($high-$low)*$volume/Mean($volume,20),3)/Mean(($high-$low)*$volume/Mean($volume,20),20)-1"
+        }
+      ],
+      "best_rank_icir": -0.1033,
+      "accepted_count": 1,
+      "feedback": {
+        "signal_type": "activity_composite",
+        "market_mechanism": "高活跃度（大振幅+高换手）往往是主力活跃的信号，方向不确定但确认资金关注",
+        "mutation_directions": [
+          "高活跃度前后的价格模式",
+          "与%B结合：高活跃度在高位 vs 低位"
+        ]
+      },
+      "parent_ids": [],
+      "created_at": "2026-06-03T05:26:24.405565+00:00"
+    },
+    "traj_20260603T052624Z": {
+      "trajectory_id": "traj_20260603T052624Z",
+      "iteration": 25,
+      "phase": "crossover",
+      "hypothesis": "CROSSOVER-%B×成交量一致性：价格位置与量价健康度的融合",
+      "expressions": [
+        "($close-Min($close,20))/(Max($close,20)-Min($close,20)+0.001)*Mean(Sign($close-Ref($close,1))*Sign($volume-Ref($volume,1)),10)",
+        "(1-($close-Min($close,10))/(Max($close,10)-Min($close,10)+0.001))*Corr($close,$volume,10)"
+      ],
+      "ic_results": [
+        {
+          "ic": -0.002196,
+          "icir": -0.0178,
+          "rank_ic": -0.010996,
+          "rank_icir": -0.0854,
+          "n_days": 1919,
+          "error": null,
+          "expression": "($close-Min($close,20))/(Max($close,20)-Min($close,20)+0.001)*Mean(Sign($close-Ref($close,1))*Sign($volume-Ref($volume,1)),10)"
+        },
+        {
+          "ic": -0.008473,
+          "icir": -0.0759,
+          "rank_ic": -0.009292,
+          "rank_icir": -0.0697,
+          "n_days": 1919,
+          "error": null,
+          "expression": "(1-($close-Min($close,10))/(Max($close,10)-Min($close,10)+0.001))*Corr($close,$volume,10)"
+        }
+      ],
+      "best_rank_icir": -0.0854,
+      "accepted_count": 0,
+      "feedback": {
+        "signal_type": "position_quality",
+        "market_mechanism": "价格处于低位且量价健康（量价配合好）是最佳买点；高位且量价背离是卖出信号",
+        "mutation_directions": [
+          "分四象限：高/低位×健康/不健康量价",
+          "时序：从不健康到健康的转变时点"
+        ]
+      },
+      "parent_ids": [],
+      "created_at": "2026-06-03T05:26:37.873876+00:00"
+    },
+    "traj_20260603T052637Z": {
+      "trajectory_id": "traj_20260603T052637Z",
+      "iteration": 26,
+      "phase": "original",
+      "hypothesis": "相对强弱：近期N日收益减去全市场中位数，截面相对表现",
+      "expressions": [
+        "$close/Ref($close,10)-1",
+        "$close/Ref($close,5)-1"
+      ],
+      "ic_results": [
+        {
+          "ic": 0.005076,
+          "icir": 0.0249,
+          "rank_ic": -0.011567,
+          "rank_icir": -0.0556,
+          "n_days": 1919,
+          "error": null,
+          "expression": "$close/Ref($close,10)-1"
+        },
+        {
+          "ic": 0.007232,
+          "icir": 0.0373,
+          "rank_ic": -0.014515,
+          "rank_icir": -0.073,
+          "n_days": 1919,
+          "error": null,
+          "expression": "$close/Ref($close,5)-1"
+        }
+      ],
+      "best_rank_icir": -0.073,
+      "accepted_count": 0,
+      "feedback": {
+        "signal_type": "relative_strength",
+        "market_mechanism": "相对收益（超额收益）代表个股的超额表现，更直接地测量alpha能力",
+        "mutation_directions": [
+          "用沪深300收益作为基准（需要benchmark数据）",
+          "不同持有期的相对强弱持续性"
+        ]
+      },
+      "parent_ids": [],
+      "created_at": "2026-06-03T05:26:51.479500+00:00"
+    },
+    "traj_20260603T052651Z": {
+      "trajectory_id": "traj_20260603T052651Z",
+      "iteration": 27,
+      "phase": "original",
+      "hypothesis": "价格动量的非线性：动量的绝对值vs符号分开处理",
+      "expressions": [
+        "Abs($close/Ref($close,10)-1)",
+        "Power(Abs($close/Ref($close,20)-1),0.5)*Sign($close/Ref($close,20)-1)"
+      ],
+      "ic_results": [
+        {
+          "ic": 0.010377,
+          "icir": 0.058,
+          "rank_ic": -0.010689,
+          "rank_icir": -0.0654,
+          "n_days": 1919,
+          "error": null,
+          "expression": "Abs($close/Ref($close,10)-1)"
+        },
+        {
+          "ic": 0.003146,
+          "icir": 0.0154,
+          "rank_ic": -0.01075,
+          "rank_icir": -0.0488,
+          "n_days": 1919,
+          "error": null,
+          "expression": "Power(Abs($close/Ref($close,20)-1),0.5)*Sign($close/Ref($close,20)-1)"
+        }
+      ],
+      "best_rank_icir": -0.0654,
+      "accepted_count": 0,
+      "feedback": {
+        "signal_type": "nonlinear_momentum",
+        "market_mechanism": "动量信号的非线性变换可能比线性更能捕捉市场的实际反应，大幅涨跌与小幅波动不应等权",
+        "mutation_directions": [
+          "分位数变换使分布更均匀",
+          "不同幂次的非线性效果比较"
+        ]
+      },
+      "parent_ids": [],
+      "created_at": "2026-06-03T05:27:04.804830+00:00"
+    },
+    "traj_20260603T052704Z": {
+      "trajectory_id": "traj_20260603T052704Z",
+      "iteration": 28,
+      "phase": "mutation",
+      "hypothesis": "MUTATION-多周期量价背离聚合：3/5/10日量价背离的一致性",
+      "expressions": [
+        "Mean(Corr($close,$volume,3),1)*Mean(Corr($close,$volume,5),1)*Sign(Corr($close,$volume,10))",
+        "(Corr($close,$volume,3)+Corr($close,$volume,5)+Corr($close,$volume,10))/3"
+      ],
+      "ic_results": [
+        {
+          "ic": -0.001907,
+          "icir": -0.0199,
+          "rank_ic": -0.007629,
+          "rank_icir": -0.0734,
+          "n_days": 1919,
+          "error": null,
+          "expression": "Mean(Corr($close,$volume,3),1)*Mean(Corr($close,$volume,5),1)*Sign(Corr($close,$volume,10))"
+        },
+        {
+          "ic": -0.004409,
+          "icir": -0.0357,
+          "rank_ic": -0.014016,
+          "rank_icir": -0.1044,
+          "n_days": 1919,
+          "error": null,
+          "expression": "(Corr($close,$volume,3)+Corr($close,$volume,5)+Corr($close,$volume,10))/3"
+        }
+      ],
+      "best_rank_icir": -0.1044,
+      "accepted_count": 1,
+      "feedback": {
+        "signal_type": "multi_period",
+        "market_mechanism": "多周期量价关系的一致性比单一周期更稳健，三个周期同向时信号更强",
+        "mutation_directions": [
+          "三周期一致vs不一致时的条件信号",
+          "多周期背离的动态权重"
+        ]
+      },
+      "parent_ids": [],
+      "created_at": "2026-06-03T05:27:18.628086+00:00"
+    },
+    "traj_20260603T052718Z": {
+      "trajectory_id": "traj_20260603T052718Z",
+      "iteration": 29,
+      "phase": "mutation",
+      "hypothesis": "MUTATION-开盘缺口累积：近N日缺口方向的累积",
+      "expressions": [
+        "Mean($open/Ref($close,1)-1,5)",
+        "Sum(Sign($open/Ref($close,1)-1),10)"
+      ],
+      "ic_results": [
+        {
+          "ic": 0.015891,
+          "icir": 0.1086,
+          "rank_ic": 0.001062,
+          "rank_icir": 0.008,
+          "n_days": 1919,
+          "error": null,
+          "expression": "Mean($open/Ref($close,1)-1,5)"
+        },
+        {
+          "ic": 0.003819,
+          "icir": 0.038,
+          "rank_ic": 0.004579,
+          "rank_icir": 0.0435,
+          "n_days": 1919,
+          "error": null,
+          "expression": "Sum(Sign($open/Ref($close,1)-1),10)"
+        }
+      ],
+      "best_rank_icir": 0.0435,
+      "accepted_count": 0,
+      "feedback": {
+        "signal_type": "gap_momentum",
+        "market_mechanism": "持续同向的开盘缺口反映市场情绪的持续性，可作为趋势确认或超买超卖信号",
+        "mutation_directions": [
+          "缺口累积方向反转时的信号",
+          "缺口大小加权vs等权计数"
+        ]
+      },
+      "parent_ids": [],
+      "created_at": "2026-06-03T05:27:32.738469+00:00"
+    },
+    "traj_20260603T052732Z": {
+      "trajectory_id": "traj_20260603T052732Z",
+      "iteration": 30,
+      "phase": "crossover",
+      "hypothesis": "CROSSOVER-成交量一致性×赢率：双重确认的趋势信号",
+      "expressions": [
+        "Mean(Sign($close-Ref($close,1)),10)*Mean(Sign($close-Ref($close,1))*Sign($volume-Ref($volume,1)),10)",
+        "Sum(Greater($close,Ref($close,1)),5)/5*Corr(Sign($close-Ref($close,1)),Sign($volume-Ref($volume,1)),5)"
+      ],
+      "ic_results": [
+        {
+          "ic": 0.00089,
+          "icir": 0.0088,
+          "rank_ic": -0.001443,
+          "rank_icir": -0.0145,
+          "n_days": 1919,
+          "error": null,
+          "expression": "Mean(Sign($close-Ref($close,1)),10)*Mean(Sign($close-Ref($close,1))*Sign($volume-Ref($volume,1)),10)"
+        },
+        {
+          "ic": -0.000856,
+          "icir": -0.0103,
+          "rank_ic": -0.014305,
+          "rank_icir": -0.1194,
+          "n_days": 1919,
+          "error": null,
+          "expression": "Sum(Greater($close,Ref($close,1)),5)/5*Corr(Sign($close-Ref($close,1)),Sign($volume-Ref($volume,1)),5)"
+        }
+      ],
+      "best_rank_icir": -0.1194,
+      "accepted_count": 1,
+      "feedback": {
+        "signal_type": "double_confirmed",
+        "market_mechanism": "价格方向和量价配合双重确认的趋势，是最可靠的趋势延续信号",
+        "mutation_directions": [
+          "三重确认加入波动率条件",
+          "不同市场环境下双确认的有效性"
+        ]
+      },
+      "parent_ids": [],
+      "created_at": "2026-06-03T05:27:46.452320+00:00"
+    }
+  }
 }
