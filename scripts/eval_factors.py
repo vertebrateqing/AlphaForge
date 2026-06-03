@@ -32,7 +32,7 @@ from app.quant_research.factor_mining import evaluate_factors
 from app.quant_research.factor_library import FactorLibrary, make_entry
 
 _RUNS_DIR = Path(__file__).parent.parent / "runs"
-_RANK_ICIR_THRESHOLD = 0.3  # Minimum |RankICIR| to accept a factor
+_RANK_ICIR_THRESHOLD = 0.1  # Minimum |RankICIR| to accept a factor into library
 
 
 def main() -> None:

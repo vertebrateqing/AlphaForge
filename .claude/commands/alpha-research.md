@@ -40,7 +40,7 @@ Read the following files (create if missing):
 From these, extract:
 - Iteration count N (count `## Iter` entries in log)
 - Current phase: `original` / `mutation` / `crossover`
-- Number of factors in library with |RankICIR| ≥ 0.3
+- Number of factors in library with |RankICIR| ≥ 0.1
 - Best factors from library (by |RankICIR|) and their expressions
 - Whether a full backtest has been run yet
 - Last rejected hypothesis (to avoid repeating)
@@ -205,7 +205,7 @@ python scripts/eval_factors.py \
   --phase original
 ```
 
-This writes `runs/current/factor_eval.json` and auto-adds accepted factors (|RankICIR| ≥ 0.3) to `runs/factor_library.json`.
+This writes `runs/current/factor_eval.json` and auto-adds accepted factors (|RankICIR| ≥ 0.1) to `runs/factor_library.json`.
 
 Read `runs/current/factor_eval.json` for results.
 
@@ -248,9 +248,10 @@ Compare against baseline (Alpha158 Sharpe from bootstrap run).
 ### Analyze results
 | RankICIR | Interpretation | Next phase |
 |----------|----------------|------------|
-| \|RICIR\| ≥ 0.5 | Strong signal | Crossover with another strong factor |
-| 0.3 ≤ \|RICIR\| < 0.5 | Moderate signal | Mutation (explore orthogonal dimension) |
-| \|RICIR\| < 0.3 | Weak/noise | Original (fresh hypothesis, different mechanism) |
+| \|RICIR\| ≥ 0.3 | Strong signal | Crossover with another strong factor |
+| 0.1 ≤ \|RICIR\| < 0.3 | Moderate signal (accepted) | Mutation (explore orthogonal dimension) |
+| 0.05 ≤ \|RICIR\| < 0.1 | Weak but hints at signal | Original (refine the hypothesis) |
+| \|RICIR\| < 0.05 | Noise | Original (completely different mechanism) |
 | Repeated rejections (3+) | Stuck | Restart: completely different market hypothesis |
 
 ### Commit (if full backtest was run and beats best Sharpe)
