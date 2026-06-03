@@ -297,14 +297,42 @@ git commit -m "alpha-research [iter N]: RankICIR=X.XXX | phase | hypothesis_titl
 
 ---
 
-## Step 9: Trigger full backtest
+## Step 9: Trigger full backtest (fair comparison: 对照组 vs 实验组)
 
 When EITHER:
 - Library has ≥ 3 accepted factors AND no full backtest run yet
 - Every 5th accepted factor added (library count % 5 == 0)
 
+**必须同期跑两次，才能 fair comparison：**
+
 ```bash
-# Export factors to config and run backtest
+cd /Users/liqing/Study/LLM/AlphaForge
+
+# ── 对照组 A：Alpha158 基线（同一测试期）───────────────────────────────────
+python3 -c "
+import json
+cfg = json.load(open('runs/current/config.json'))
+cfg['factor_source'] = 'alpha158'
+cfg['custom_factor_exprs'] = []
+cfg['run_id'] = 'baseline_alpha158'
+json.dump(cfg, open('runs/current/config.json','w'), indent=2)
+print('Backtest A: Alpha158 baseline')
+"
+MLFLOW_ALLOW_FILE_STORE=true python scripts/run.py \
+  --config runs/current/config.json 2>&1 | tee runs/current/stdout_baseline.log
+# 保存基线指标
+python3 -c "
+import json, shutil
+from pathlib import Path
+m = json.load(open('runs/current/metrics.json'))
+Path('runs/baseline_alpha158').mkdir(exist_ok=True)
+json.dump(m, open('runs/baseline_alpha158/metrics.json','w'), indent=2)
+print(f'Baseline  Sharpe={m[\"sharpe_ratio\"]:.3f}  Ann={m[\"annualized_return\"]:+.2%}')
+"
+
+# ── 实验组 B：combined = Alpha158(158) + 发现因子(N) ───────────────────────
+# combined 模式将 Alpha158 的 158 个特征 + 发现的因子合并成一个特征集
+# 统一送入 LGBModel 训练，利用更丰富的特征集提升预测能力
 python3 -c "
 import json, sys
 sys.path.insert(0, 'backend')
@@ -312,17 +340,44 @@ from app.quant_research.factor_library import FactorLibrary
 lib = FactorLibrary()
 exprs = lib.export_expressions(n=20)
 cfg = json.load(open('runs/current/config.json'))
-cfg['factor_source'] = 'custom'
+cfg['factor_source'] = 'combined'      # Alpha158(158) + custom(N) = 158+N 个特征
 cfg['custom_factor_exprs'] = exprs
+cfg['run_id'] = f'combined_{len(exprs)}factors'
 json.dump(cfg, open('runs/current/config.json','w'), indent=2)
-print(f'Injected {len(exprs)} factors')
+print(f'Backtest B: combined  Alpha158(158) + {len(exprs)} custom = {158+len(exprs)} features')
 "
 MLFLOW_ALLOW_FILE_STORE=true python scripts/run.py \
   --config runs/current/config.json 2>&1 | tee runs/current/stdout.log
+
+# ── 对比结果 ─────────────────────────────────────────────────────────────
+python3 -c "
+import json
+baseline = json.load(open('runs/baseline_alpha158/metrics.json'))
+combined = json.load(open('runs/current/metrics.json'))
+delta_sharpe = combined['sharpe_ratio'] - baseline['sharpe_ratio']
+delta_ann    = combined['annualized_return'] - baseline['annualized_return']
+print()
+print('╔══════════════════════════════════════════════════╗')
+print('║           回测对比（同一测试期）                  ║')
+print('╠══════════════════════════════════════════════════╣')
+print(f'║ Alpha158 基线    Sharpe={baseline[\"sharpe_ratio\"]:+.3f}  Ann={baseline[\"annualized_return\"]:+.2%}  ║')
+print(f'║ Combined 实验    Sharpe={combined[\"sharpe_ratio\"]:+.3f}  Ann={combined[\"annualized_return\"]:+.2%}  ║')
+print(f'║ 改善 ΔSharpe={delta_sharpe:+.3f}  ΔAnn={delta_ann:+.2%}                 ║')
+print(f'║ 结论: {\"✅ 发现因子有增量价值\" if delta_sharpe > 0 else \"❌ 因子无增量价值\"}                              ║')
+print('╚══════════════════════════════════════════════════╝')
+"
 ```
 
-Read `runs/current/metrics.json` and compare to baseline (Alpha158 Sharpe from bootstrap run).
-Reset `factor_source` back to `"alpha158"` after backtest.
+**重置 config** 回 alpha158 继续探索：
+```bash
+python3 -c "
+import json
+cfg = json.load(open('runs/current/config.json'))
+cfg['factor_source'] = 'alpha158'
+cfg['custom_factor_exprs'] = []
+json.dump(cfg, open('runs/current/config.json','w'), indent=2)
+"
+```
 
 ---
 
