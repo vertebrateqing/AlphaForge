@@ -1,278 +1,47 @@
 {
   "metadata": {
     "version": "2.0",
-    "total": 7,
-    "best_trajectory_id": "traj_20260604T114000Z",
-    "best_rank_icir": -0.1039,
-    "schema": "dual_window_five_layer",
-    "created_at": "2026-06-03T13:41:26.488245+00:00"
+    "total": 8,
+    "best_trajectory_id": "traj_20260604T141500Z",
+    "best_rank_icir": -0.187,
+    "created_at": "2026-06-04T03:50:53.707164+00:00"
   },
   "trajectories": {
-    "traj_20260604T110000Z": {
-      "trajectory_id": "traj_20260604T110000Z",
+    "traj_20260604T140000Z": {
+      "trajectory_id": "traj_20260604T140000Z",
       "iteration": 1,
       "phase": "original",
-      "hypothesis": "高换手放量后价格反转：量价联合信号，近期涨幅×量比越大预测未来5日收益越低",
+      "hypothesis": "短期价格动量反转：近5日强势股未来回调，散户追涨导致超买后均值回归",
       "expressions": [
-        "($close/Ref($close,5)-1)*Mean($volume,5)/Mean($volume,20)",
-        "($close/Ref($close,1)-1)*($volume/Mean($volume,10))",
-        "Corr($close,$volume,10)*($close/Mean($close,5)-1)"
+        "Ref($close,1)/Ref($close,6)-1",
+        "Mean($close,5)/Mean($close,20)-1",
+        "Slope($close,10)/Mean($close,10)"
       ],
       "ic_results": [
         {
-          "expression": "($close/Ref($close,5)-1)*Mean($volume,5)/Mean($volume,20)",
-          "rank_ic": -0.008663,
-          "rank_icir": -0.0465,
+          "expression": "Ref($close,1)/Ref($close,6)-1",
+          "rank_icir": -0.043,
           "n_days": 1699,
-          "bull_rank_icir": -19.8947,
-          "bear_rank_icir": -0.3739,
+          "bull_rank_icir": -3.987,
+          "bear_rank_icir": -0.869,
           "cross_regime_stable": true,
           "accepted": false
         },
         {
-          "expression": "($close/Ref($close,1)-1)*($volume/Mean($volume,10))",
-          "rank_ic": -0.003014,
-          "rank_icir": -0.0173,
-          "n_days": 1699,
-          "bull_rank_icir": -0.9782,
-          "bear_rank_icir": 0.0058,
-          "cross_regime_stable": false,
-          "accepted": false
-        },
-        {
-          "expression": "Corr($close,$volume,10)*($close/Mean($close,5)-1)",
-          "rank_ic": -0.003801,
-          "rank_icir": -0.0294,
-          "n_days": 1699,
-          "bull_rank_icir": -8.7479,
-          "bear_rank_icir": 0.4183,
-          "cross_regime_stable": false,
-          "accepted": false
-        }
-      ],
-      "best_rank_icir": -0.0465,
-      "accepted_count": 0,
-      "feedback": {
-        "signal_type": "contrarian",
-        "what_worked": "Expression 1 (5d return × volume ratio) shows cross-regime stability with consistent contrarian direction in both bull and bear — the mechanism (high volume + price rise → reversal) is real but noisy due to the multiplicative combination amplifying both signal and noise.",
-        "what_failed": "Expressions 2 and 3 are regime-unstable (IC flips between bull and bear). The 1-day return × volume ratio is too noisy. Corr×price deviation blends two weak signals multiplicatively, amplifying divergence across regimes.",
-        "market_mechanism": "In A-shares, large-volume price surges attract retail momentum chasers who then face profit-taking pressure; the reversal is stronger over 5-10 days but the multiplicative signal form mixes two noisy series, diluting ICIR below threshold.",
-        "blind_spots": "Volume ratio alone (without price) may be a cleaner signal for detecting institutional accumulation vs retail chase. Also unexplored: price momentum without volume (pure price trend), or volatility compression before breakout.",
-        "mutation_directions": [
-          "Test volume ratio alone without price: Mean($volume,5)/Mean($volume,20)-1 as pure liquidity anomaly — high volume alone may predict reversal even without conditioning on price direction",
-          "Test longer-horizon price momentum (10d or 20d) without volume multiplier: ($close/Ref($close,10)-1) or ($close/Ref($close,20)-1) — reduce daily noise by extending lookback"
-        ],
-        "crossover_potential": "Future trajectory testing pure price momentum could pair with this volume-reversal trajectory: stocks with high volume AND negative price momentum (oversold on volume) may have strongest rebound signal"
-      },
-      "parent_ids": [],
-      "created_at": "2026-06-04T03:09:09.044761+00:00"
-    },
-    "traj_20260604T111500Z": {
-      "trajectory_id": "traj_20260604T111500Z",
-      "iteration": 2,
-      "phase": "original",
-      "hypothesis": "短期价格动量与均值回归：纯价格信号，测试5日动量持续性vs反转",
-      "expressions": [
-        "$close/Ref($close,5)-1",
-        "Ref($close,1)/Mean($close,20)-1",
-        "(Mean($close,3)-Mean($close,15))/Std($close,15)"
-      ],
-      "ic_results": [
-        {
-          "expression": "$close/Ref($close,5)-1",
-          "rank_ic": -0.005220000000000001,
-          "rank_icir": -0.0522,
-          "n_days": 1699,
-          "bull_rank_icir": -8.669,
-          "bear_rank_icir": -0.476,
-          "cross_regime_stable": true,
-          "accepted": false
-        },
-        {
-          "expression": "Ref($close,1)/Mean($close,20)-1",
-          "rank_ic": -0.0053100000000000005,
-          "rank_icir": -0.0531,
-          "n_days": 1699,
-          "bull_rank_icir": -4.081,
-          "bear_rank_icir": -2.086,
-          "cross_regime_stable": true,
-          "accepted": false
-        },
-        {
-          "expression": "(Mean($close,3)-Mean($close,15))/Std($close,15)",
-          "rank_ic": -0.00219,
-          "rank_icir": -0.0219,
-          "n_days": 1699,
-          "bull_rank_icir": -3.086,
-          "bear_rank_icir": 0.025,
-          "cross_regime_stable": false,
-          "accepted": false
-        }
-      ],
-      "best_rank_icir": -0.0531,
-      "accepted_count": 0,
-      "feedback": {
-        "signal_type": "contrarian",
-        "what_worked": "Expressions 1 and 2 show cross-regime stable contrarian IC: 5d price return and price deviation from 20d MA both consistently negative ICIR in bull and bear. The mean-reversion mechanism in A-shares is real and robust across regimes, but signal strength (|ICIR|~0.05) is below threshold.",
-        "what_failed": "Expression 3 (normalized MA crossover) is unstable — adding volatility normalization destabilizes the signal across regimes.",
-        "market_mechanism": "A-shares exhibit strong short-term mean reversion: stocks that have risen above their 20d MA tend to revert, driven by institutional rebalancing and retail profit-taking. The mechanism holds in both bull and bear markets but the effect size is moderate.",
-        "blind_spots": "The 20d MA window may be too short — a 60d MA deviation would capture more persistent overvaluation. Also, the signal might be much stronger for extreme deviations (e.g., >2 standard deviations above MA) than for moderate ones.",
-        "mutation_directions": [
-          "Extend the MA window to 60 days: Ref($close,1)/Mean($close,60)-1 — longer-term deviation captures more persistent overextension and should have stronger reversion pull",
-          "Use z-score normalization of deviation: ($close-Mean($close,20))/Std($close,20) — standardized deviation isolates the cross-sectional extreme movers that tend to revert most strongly"
-        ],
-        "crossover_potential": "Combining mean-reversion signal with the volume-reversal trajectory (traj_20260604T110000Z) could yield: stocks with both above-MA price AND high recent volume are most overextended and should have strongest reversion"
-      },
-      "parent_ids": [],
-      "created_at": "2026-06-04T03:11:25.472972+00:00"
-    },
-    "traj_20260604T112000Z": {
-      "trajectory_id": "traj_20260604T112000Z",
-      "iteration": 3,
-      "phase": "original",
-      "hypothesis": "纯量比异常+长窗口均线偏离：量比越高预测反转，60日均线偏离提升信号强度",
-      "expressions": [
-        "Mean($volume,5)/Mean($volume,20)-1",
-        "Ref($close,1)/Mean($close,60)-1",
-        "($close-Mean($close,20))/Std($close,20)"
-      ],
-      "ic_results": [
-        {
-          "expression": "Mean($volume,5)/Mean($volume,20)-1",
-          "rank_icir": 0.025,
-          "n_days": 1699,
-          "bull_rank_icir": -3.328,
-          "bear_rank_icir": 0.95,
-          "cross_regime_stable": false,
-          "accepted": false
-        },
-        {
-          "expression": "Ref($close,1)/Mean($close,60)-1",
-          "rank_icir": -0.085,
-          "n_days": 1699,
-          "bull_rank_icir": -9.805,
-          "bear_rank_icir": -1.562,
-          "cross_regime_stable": true,
-          "accepted": false
-        },
-        {
-          "expression": "($close-Mean($close,20))/Std($close,20)",
-          "rank_icir": -0.021,
-          "n_days": 1699,
-          "bull_rank_icir": -3.687,
-          "bear_rank_icir": -0.032,
-          "cross_regime_stable": false,
-          "accepted": false
-        }
-      ],
-      "best_rank_icir": -0.085,
-      "accepted_count": 0,
-      "feedback": {
-        "signal_type": "contrarian",
-        "what_worked": "60d MA deviation (Ref($close,1)/Mean($close,60)-1) achieves RICIR=-0.085, the strongest signal so far, with cross-regime stability. Extending MA from 20d to 60d roughly doubles ICIR (0.053→0.085). The longer window filters out noise and captures more persistent overextension.",
-        "what_failed": "Volume ratio (Mean($volume,5)/Mean($volume,20)-1) is regime-unstable — it predicts differently in bull vs bear, suggesting volume behavior is very regime-dependent. 20d MA zscore is weaker than the raw deviation, possibly due to Std($close,20) introducing noise at short lookbacks.",
-        "market_mechanism": "60d MA deviation captures medium-term overextension: stocks that have significantly outperformed over 60 trading days (~3 months) tend to mean-revert as institutional rebalancing and momentum exhaustion kick in. This 3-month horizon aligns with quarterly earnings cycles.",
-        "blind_spots": "120d MA deviation might be even stronger (capturing semi-annual overextension). Also, the negative IC could be further purified by excluding stocks with fundamental momentum (earnings upgrades) — but those data are unavailable in the current pipeline.",
-        "mutation_directions": [
-          "Try 120d MA deviation: Ref($close,1)/Mean($close,120)-1 — doubling the window further reduces noise and captures semi-annual overextension which may align better with institutional rebalancing cycles",
-          "Try VWAP-based deviation instead of close: Ref($vwap,1)/Mean($vwap,60)-1 — VWAP reflects actual transaction prices and may give a cleaner mean-reversion signal than close-to-close"
-        ],
-        "crossover_potential": "The 60d MA deviation pairs well with volume signals from traj_20260604T110000Z: stocks that are both above their 60d MA AND showing high recent volume (institutional exit?) may be the most reliable short candidates"
-      },
-      "parent_ids": [],
-      "created_at": "2026-06-04T03:13:23.627790+00:00"
-    },
-    "traj_20260604T112500Z": {
-      "trajectory_id": "traj_20260604T112500Z",
-      "iteration": 4,
-      "phase": "original",
-      "hypothesis": "中长期均线偏离反转：120日均线、VWAP均线偏离、60日动量反转",
-      "expressions": [
-        "Ref($close,1)/Mean($close,120)-1",
-        "Ref($vwap,1)/Mean($vwap,60)-1",
-        "Ref($close,1)/Ref($close,60)-1"
-      ],
-      "ic_results": [
-        {
-          "expression": "Ref($close,1)/Mean($close,120)-1",
-          "rank_icir": -0.049,
-          "n_days": 1699,
-          "bull_rank_icir": -0.306,
-          "bear_rank_icir": -1.057,
-          "cross_regime_stable": true,
-          "accepted": false
-        },
-        {
-          "expression": "Ref($vwap,1)/Mean($vwap,60)-1",
-          "rank_icir": -0.086,
-          "n_days": 1699,
-          "bull_rank_icir": -7.0,
-          "bear_rank_icir": -1.602,
-          "cross_regime_stable": true,
-          "accepted": false
-        },
-        {
-          "expression": "Ref($close,1)/Ref($close,60)-1",
-          "rank_icir": -0.059,
-          "n_days": 1699,
-          "bull_rank_icir": -1.244,
-          "bear_rank_icir": -1.161,
-          "cross_regime_stable": true,
-          "accepted": false
-        }
-      ],
-      "best_rank_icir": -0.086,
-      "accepted_count": 0,
-      "feedback": {
-        "signal_type": "contrarian",
-        "what_worked": "VWAP deviation from 60d MA (RICIR=-0.086) matches close-price deviation. All 3 expressions are cross-regime stable. Ref($close,1)/Ref($close,60)-1 (direct 60d momentum, RICIR=-0.059) is weaker than MA deviation, confirming that smoothing via MA improves signal quality.",
-        "what_failed": "120d window is weaker (-0.049) — optimal window appears to be 60d. VWAP adds no incremental value over close price for this signal.",
-        "market_mechanism": "60-day window captures quarterly overextension cycles, aligning with earnings seasons and fund rebalancing. The MA (vs direct point-to-point return) smooths out noise and captures persistent overvaluation better.",
-        "blind_spots": "The signal intensity plateau at |ICIR|~0.086 suggests a fundamentally different enrichment strategy is needed — not window tuning. Volatility-normalized deviation (z-score over rolling Std) could push signal above 0.1 by making extreme deviations count more.",
-        "mutation_directions": [
-          "Volatility-normalize the 60d deviation: (Ref($close,1)-Mean($close,60))/Std($close,60) — z-score form isolates extreme movers that tend to revert most strongly, potentially pushing ICIR above 0.1",
-          "Completely different mechanism: intraday open-to-close return Ref($close,1)/Ref($open,1)-1 — captures daily smart money vs retail divergence, orthogonal to all tested signals"
-        ],
-        "crossover_potential": "The 60d VWAP deviation and close deviation are interchangeable; no crossover value. Instead, pair with intraday structure signals for a composite that combines medium-term overextension with daily momentum divergence."
-      },
-      "parent_ids": [],
-      "created_at": "2026-06-04T03:15:30.330145+00:00"
-    },
-    "traj_20260604T113000Z": {
-      "trajectory_id": "traj_20260604T113000Z",
-      "iteration": 5,
-      "phase": "original",
-      "hypothesis": "z-score均线偏离与日内开收结构：标准化偏离提升极端值权重，日内开收比捕捉机构vs零售分歧",
-      "expressions": [
-        "(Ref($close,1)-Mean($close,60))/Std($close,60)",
-        "Ref($close,1)/Ref($open,1)-1",
-        "Mean(Ref($close,1)/Ref($open,1)-1,5)"
-      ],
-      "ic_results": [
-        {
-          "expression": "(Ref($close,1)-Mean($close,60))/Std($close,60)",
+          "expression": "Mean($close,5)/Mean($close,20)-1",
           "rank_icir": -0.051,
           "n_days": 1699,
-          "bull_rank_icir": -9.877,
-          "bear_rank_icir": -0.783,
+          "bull_rank_icir": -1.771,
+          "bear_rank_icir": -1.367,
           "cross_regime_stable": true,
           "accepted": false
         },
         {
-          "expression": "Ref($close,1)/Ref($open,1)-1",
-          "rank_icir": -0.033,
+          "expression": "Slope($close,10)/Mean($close,10)",
+          "rank_icir": -0.041,
           "n_days": 1699,
-          "bull_rank_icir": -1.559,
-          "bear_rank_icir": -0.406,
-          "cross_regime_stable": true,
-          "accepted": false
-        },
-        {
-          "expression": "Mean(Ref($close,1)/Ref($open,1)-1,5)",
-          "rank_icir": -0.031,
-          "n_days": 1699,
-          "bull_rank_icir": -0.681,
-          "bear_rank_icir": -0.582,
+          "bull_rank_icir": -3.0,
+          "bear_rank_icir": -3.095,
           "cross_regime_stable": true,
           "accepted": false
         }
@@ -281,115 +50,397 @@
       "accepted_count": 0,
       "feedback": {
         "signal_type": "contrarian",
-        "what_worked": "All signals cross-regime stable but weaker than raw MA deviation. The z-score normalization is counter-productive — it down-weights the moderate-deviation stocks that actually carry most of the signal.",
-        "what_failed": "Z-score form RICIR=-0.051 is worse than raw form -0.085. Intraday open-close ratio is consistently weak (-0.031 to -0.033) — the daily close-to-open gap (overnight) dominates more than intraday movement for A-shares.",
-        "market_mechanism": "The linear MA deviation (not z-score) is the right form — every unit of overextension contributes proportionally to reversion. Extreme outliers are already handled by cross-sectional rank normalization in the pipeline.",
-        "blind_spots": "Overnight gap (open vs previous close) captures information that arrives after market close — earnings surprises, macro news. This is distinct from intraday dynamics and has not been tested. Also unexplored: high-low range ratio (daily volatility proxy).",
+        "what_worked": "所有3个表达式均跨市场环境稳定（contrarian），印证短期反转机制真实存在。Slope($close,10) 在熊市期表现极强（RICIR=-3.095），说明下跌趋势中反转信号更可靠。",
+        "what_failed": "全期RICIR仅-0.041~-0.051，未达0.1阈值。短期价格动量反转信号的上限约在-0.05，与历史轨迹一致——纯价格均值回归信号在该数据集上信噪比不足。",
+        "market_mechanism": "A股散户追涨行为使短期强势股承压，但机制已被市场广泛认知，Alpha衰减，需要更特异性的信号来提升ICIR。",
+        "blind_spots": "纯价格信号已接近上限；应探索量价背离类信号——价格上涨但成交量萎缩（无量上涨）的股票更可能是虚假突破，反转信号更纯净。",
         "mutation_directions": [
-          "Test overnight gap: Ref($open,1)/Ref($close,2)-1 — captures post-close information arrival effect; if large positive overnight gaps predict reversal, this is a strong alpha signal for A-shares",
-          "Test intraday high-low range ratio: (Ref($high,1)-Ref($low,1))/Ref($close,2) — daily range as fraction of price captures realized volatility; high range days often precede reversion"
+          "量价背离信号：价格动量 / 成交量动量 = Ref($close,1)/Ref($close,6) / (Mean($volume,5)/Mean($volume,20)) — 价涨量缩比价涨量增反转更强",
+          "测试更长窗口的价格斜率：Slope($close,20)/Mean($close,20) 或 Slope($close,60)/Mean($close,60) — 更长斜率可能比短期更稳健"
         ],
-        "crossover_potential": "Overnight gap (information arrival) combined with 60d MA deviation (structural overextension) could create a powerful composite: stocks that gap up AND are already above their 60d MA face dual reversion pressure"
+        "crossover_potential": "与日内振幅波动率信号组合（若未来发现）：高振幅+上涨动量的股票面临双重反转压力"
       },
       "parent_ids": [],
-      "created_at": "2026-06-04T03:17:18.770497+00:00"
+      "created_at": "2026-06-04T04:45:41.902119+00:00"
     },
-    "traj_20260604T113500Z": {
-      "trajectory_id": "traj_20260604T113500Z",
-      "iteration": 6,
+    "traj_20260604T141500Z": {
+      "trajectory_id": "traj_20260604T141500Z",
+      "iteration": 2,
       "phase": "original",
-      "hypothesis": "隔夜跳空信息效应与日内振幅波动率：开盘跳空越大预测反转，日内振幅越高预测波动率均值回归",
+      "hypothesis": "量价背离：价涨量缩预测反转，机构撤退散户接盘信号",
       "expressions": [
-        "Ref($open,1)/Ref($close,2)-1",
-        "(Ref($high,1)-Ref($low,1))/Ref($close,2)",
-        "Mean((Ref($high,1)-Ref($low,1))/Ref($close,2),5)"
+        "(Ref($close,1)/Ref($close,6)-1)/(Mean($volume,5)/Mean($volume,20)+0.001)",
+        "Corr($close,$volume,10)",
+        "(Ref($close,1)/Ref($close,11)-1)-Corr($close,$volume,10)"
       ],
       "ic_results": [
         {
-          "expression": "Ref($open,1)/Ref($close,2)-1",
-          "rank_icir": 0.029,
+          "expression": "(Ref($close,1)/Ref($close,6)-1)/(Mean($volume,5)/Mean($volume,20)+0.001)",
+          "rank_icir": -0.042,
+          "n_days": 1699,
+          "cross_regime_stable": true,
+          "accepted": false
+        },
+        {
+          "expression": "Corr($close,$volume,10)",
+          "rank_icir": -0.187,
+          "n_days": 1699,
+          "bull_rank_icir": -4.3,
+          "bear_rank_icir": -0.988,
+          "cross_regime_stable": true,
+          "accepted": false,
+          "note": "Layer4拒绝: Alpha158 CORR10的重命名"
+        },
+        {
+          "expression": "(Ref($close,1)/Ref($close,11)-1)-Corr($close,$volume,10)",
+          "rank_icir": 0.179,
+          "n_days": 1699,
+          "bull_rank_icir": 3.843,
+          "bear_rank_icir": 0.845,
+          "cross_regime_stable": true,
+          "accepted": false,
+          "note": "Layer4拒绝: Alpha158 ROC10+CORR10的线性组合"
+        }
+      ],
+      "best_rank_icir": -0.187,
+      "accepted_count": 0,
+      "feedback": {
+        "signal_type": "contrarian",
+        "what_worked": "Corr($close,$volume,10) RICIR=-0.187 极强，跨市场环境稳定。量价相关系数是A股最强的短期alpha信号之一，高量价相关预测反转（机构出货时价量同步）。",
+        "what_failed": "Corr($close,$volume,10) 是 Alpha158 的 CORR10 因子，Layer4 拒绝（重命名）。复合信号同理。需要在量价相关维度上做真正的增量创新。",
+        "market_mechanism": "量价相关系数捕捉机构交易模式：高量价相关 = 机构主导的方向性成交，事后均值回归；但在 combined 模式下 Alpha158 已包含 CORR10，这不是增量因子。",
+        "blind_spots": "未探索：VWAP偏离（vwap vs close的差异捕捉日内不同时段成交结构）；长周期量价相关（20日/60日）；量价相关的变化率（momentum of correlation）。",
+        "mutation_directions": [
+          "测试量价相关的变化率：Delta(Corr($close,$volume,10),5) — 量价相关从负转正的加速度，捕捉机构行为突变信号（Alpha158 无此变化率形式）",
+          "测试更长窗口量价相关：Corr($close,$volume,20) 或 Corr($close,$volume,60) — Alpha158 有 CORR5/10/20/60，但 Delta(Corr,n) 是新维度"
+        ],
+        "crossover_potential": "量价相关变化率与价格斜率信号可以组合：量价相关突然增大同时价格斜率为负 = 强势反转信号"
+      },
+      "parent_ids": [],
+      "created_at": "2026-06-04T04:52:48.953330+00:00"
+    },
+    "traj_20260604T143000Z": {
+      "trajectory_id": "traj_20260604T143000Z",
+      "iteration": 3,
+      "phase": "original",
+      "hypothesis": "量价相关变化率：Corr的动态变化捕捉机构行为转变，Alpha158无此维度",
+      "expressions": [
+        "Delta(Corr($close,$volume,10),5)",
+        "Corr($close,$volume,20)-Corr($close,$volume,5)",
+        "Mean(Abs(Corr($close,$volume,5)),10)"
+      ],
+      "ic_results": [
+        {
+          "expression": "Delta(Corr($close,$volume,10),5)",
+          "rank_icir": 0.01,
+          "n_days": 1699,
           "cross_regime_stable": false,
           "accepted": false
         },
         {
-          "expression": "(Ref($high,1)-Ref($low,1))/Ref($close,2)",
-          "rank_icir": -0.081,
+          "expression": "Corr($close,$volume,20)-Corr($close,$volume,5)",
+          "rank_icir": -0.031,
+          "n_days": 1699,
           "cross_regime_stable": true,
           "accepted": false
         },
         {
-          "expression": "Mean((Ref($high,1)-Ref($low,1))/Ref($close,2),5)",
-          "rank_icir": -0.092,
+          "expression": "Mean(Abs(Corr($close,$volume,5)),10)",
+          "rank_icir": -0.125,
+          "n_days": 1699,
+          "bull_rank_icir": -2.755,
+          "bear_rank_icir": -0.518,
           "cross_regime_stable": true,
-          "accepted": false
+          "accepted": false,
+          "note": "IC通过五层筛选，但回测门槛ΔSharpe=0.000，无增量价值"
         }
       ],
-      "best_rank_icir": -0.092,
+      "best_rank_icir": -0.125,
       "accepted_count": 0,
       "feedback": {
-        "signal_type": "volatility",
-        "what_worked": "Daily range ratio and 5d smoothed version both cross-regime stable with RICIR~-0.08-0.09. Smoothing improves signal.",
-        "what_failed": "Overnight gap is unstable. 5d smoothing gets close to 0.1 but doesn't reach threshold.",
-        "market_mechanism": "High intraday range (realized volatility proxy) predicts lower returns — the low-volatility anomaly in daily frequency for A-shares.",
-        "blind_spots": "10d smoothing may push above 0.1 threshold.",
+        "signal_type": "contrarian",
+        "what_worked": "Mean(Abs(Corr($close,$volume,5)),10) RICIR=-0.125，五层筛选全通过，但回测ΔSharpe=0——说明LightGBM在combined模式下已能从Alpha158的CORR5/10中隐式推断出这个信息，无增量贡献。",
+        "what_failed": "Delta(Corr,5) 不稳定（牛熊方向相反）。长短期Corr差只有-0.031。量价相关系列信号虽IC强，但均被Alpha158的CORR家族覆盖，无论何种变体都难以提供真正增量。",
+        "market_mechanism": "Alpha158的CORR因子族已非常完整地覆盖了量价相关信号空间，在combined模式下任何量价相关变体都很难提供增量。需要完全跳出量价相关维度。",
+        "blind_spots": "完全未探索的维度：(1) 开盘竞价结构（$open相对前收的跳空，反映隔夜信息消化）；(2) 涨跌停信息（A股特有的极端价格保护机制）；(3) 高低价不对称性（$high和$low相对$close的位置）。",
         "mutation_directions": [
-          "Try 10d smoothed version: Mean((Ref($high,1)-Ref($low,1))/Ref($close,2),10)"
+          "探索K线形态的不对称性：($close-$low)/($high-$low+0.001)——收盘价在当日振幅中的相对位置，反映日内多空力量，Alpha158无此形式",
+          "探索连续上涨/下跌天数：Sum(Sign($close-Ref($close,1)),10)——近10日净涨跌天数，捕捉持续性动量，与振幅信号正交"
         ],
-        "crossover_potential": "Pair with 60d MA deviation"
+        "crossover_potential": "K线位置信号（close在high-low的位置）与量价相关信号可以组合：在高量且收盘偏低的日子，空头力量主导，反转更强"
       },
       "parent_ids": [],
-      "created_at": "2026-06-04T03:27:43.954575+00:00"
+      "created_at": "2026-06-04T05:02:43.166643+00:00"
     },
-    "traj_20260604T114000Z": {
-      "trajectory_id": "traj_20260604T114000Z",
-      "iteration": 7,
+    "traj_20260604T145000Z": {
+      "trajectory_id": "traj_20260604T145000Z",
+      "iteration": 4,
       "phase": "original",
-      "hypothesis": "日内振幅波动率异象：5-10日平均振幅预测反转，低波动溢价在A股的日频体现",
+      "hypothesis": "K线位置不对称性：收盘价在日内高低区间的相对位置，反映日内多空力量；连续涨跌天数捕捉动量",
       "expressions": [
-        "Mean((Ref($high,1)-Ref($low,1))/Ref($close,2),10)",
-        "Mean((Ref($high,1)-Ref($low,1))/Ref($close,2),3)",
-        "Std($close,20)/Mean($close,20)"
+        "($close-$low)/($high-$low+0.001)",
+        "Mean(($close-$low)/($high-$low+0.001),5)",
+        "Sum(Sign($close-Ref($close,1)),10)"
       ],
       "ic_results": [
         {
-          "expression": "Mean((Ref($high,1)-Ref($low,1))/Ref($close,2),10)",
-          "rank_ic": -0.01,
-          "rank_icir": -0.1039,
+          "expression": "($close-$low)/($high-$low+0.001)",
+          "rank_icir": -0.003,
           "n_days": 1699,
-          "bull_rank_icir": -0.2266,
-          "bear_rank_icir": -2.952,
-          "cross_regime_stable": true,
-          "accepted": true
+          "cross_regime_stable": false,
+          "accepted": false
         },
         {
-          "expression": "Mean((Ref($high,1)-Ref($low,1))/Ref($close,2),3)",
-          "rank_icir": -0.086,
+          "expression": "Mean(($close-$low)/($high-$low+0.001),5)",
+          "rank_icir": 0.019,
+          "n_days": 1699,
+          "cross_regime_stable": false,
+          "accepted": false
+        },
+        {
+          "expression": "Sum(Sign($close-Ref($close,1)),10)",
+          "rank_icir": 0.003,
+          "n_days": 1699,
+          "cross_regime_stable": false,
+          "accepted": false
+        }
+      ],
+      "best_rank_icir": 0.019,
+      "accepted_count": 0,
+      "feedback": {
+        "signal_type": "contrarian",
+        "what_worked": "无",
+        "what_failed": "K线位置（close相对high-low）IC极弱（<0.02），且牛熊不稳定。Alpha158已包含KUP/KLOW/KMID等K线形态因子族，这些变体无法提供增量。连续涨跌天数同样被动量族覆盖。",
+        "market_mechanism": "日内K线位置在5日均值后仍无预测力，说明A股日内多空力量格局对未来5日收益几乎无预测价值，不是有效因子。",
+        "blind_spots": "完全未探索：(1) 价格加速度——动量的导数（斜率的变化，Alpha158有BETA/RSQR，但无斜率变化率）；(2) 成交量的偏度/峰度（分布特征）；(3) VWAP相对收盘价的偏离（日内资金成本vs收盘价）。",
+        "mutation_directions": [
+          "VWAP偏离信号：$close/$vwap-1 或 ($close-$vwap)/($high-$low+0.001)——VWAP反映日内成交均价，收盘高于VWAP说明尾盘买入强，预测次日延续；Alpha158无此形式",
+          "成交量分布偏度代理：(Mean($volume,5)-Ref($volume,5))/Std($volume,10)——最近5日均量相对之前的z-score，捕捉量能突变"
+        ],
+        "crossover_potential": "VWAP偏离与量价相关变化率（traj_20260604T143000Z）可以组合：尾盘买入强（close>vwap）同时量价相关突增，是强势信号"
+      },
+      "parent_ids": [],
+      "created_at": "2026-06-04T05:04:42.194858+00:00"
+    },
+    "traj_20260604T150000Z": {
+      "trajectory_id": "traj_20260604T150000Z",
+      "iteration": 5,
+      "phase": "original",
+      "hypothesis": "VWAP偏离信号：收盘相对日内成交均价的偏离，Alpha158无vwap因子",
+      "expressions": [
+        "$close/$vwap-1",
+        "Mean($close/$vwap-1,5)",
+        "$vwap/Mean($vwap,20)-1"
+      ],
+      "ic_results": [
+        {
+          "expression": "$close/$vwap-1",
+          "rank_icir": -0.02,
+          "n_days": 1699,
           "cross_regime_stable": true,
           "accepted": false
         },
         {
-          "expression": "Std($close,20)/Mean($close,20)",
-          "rank_icir": -0.052,
+          "expression": "Mean($close/$vwap-1,5)",
+          "rank_icir": -0.02,
+          "n_days": 1699,
+          "cross_regime_stable": true,
+          "accepted": false
+        },
+        {
+          "expression": "$vwap/Mean($vwap,20)-1",
+          "rank_icir": -0.057,
+          "n_days": 1699,
+          "bull_rank_icir": -5.203,
+          "bear_rank_icir": -2.504,
           "cross_regime_stable": true,
           "accepted": false
         }
       ],
-      "best_rank_icir": -0.1039,
-      "accepted_count": 1,
+      "best_rank_icir": -0.057,
+      "accepted_count": 0,
       "feedback": {
-        "signal_type": "volatility",
-        "what_worked": "10d smoothed daily range ratio achieves RICIR=-0.104, cross-regime stable contrarian. Low volatility anomaly confirmed in A-shares at daily frequency.",
-        "what_failed": "3d smoothing (RICIR=-0.086) and price-return std/mean CV (RICIR=-0.052) both weaker. Optimal smoothing window is 10 days.",
-        "market_mechanism": "In A-shares, high intraday trading range signals elevated realized volatility which is associated with lower subsequent returns — institutional risk aversion channels capital away from high-volatility stocks.",
-        "blind_spots": "VWAP-based range or turnover-weighted amplitude not tested. Also: combining this volatility signal with the 60d MA deviation could create a powerful overextended+volatile composite.",
+        "signal_type": "contrarian",
+        "what_worked": "$vwap/Mean($vwap,20)-1 跨市场稳定（-5.2/-2.5），方向一致，但RICIR仅-0.057。VWAP均线偏离与收盘价均线偏离高度相关，无增量。",
+        "what_failed": "VWAP相对收盘价的差异极小（日内VWAP通常接近收盘价），信号噪声大。Alpha158已用收盘价覆盖了均线偏离，VWAP替代不带来新信息。",
+        "market_mechanism": "在A股，日内收盘价和VWAP差异有限，尾盘20分钟的集合竞价使收盘价往往向VWAP靠拢。VWAP替代收盘价在均线偏离上无法产生独立信号。",
+        "blind_spots": "之前历史实验唯一成功的信号是日内振幅（high-low）。应该深入挖掘**高低价的极值结构**：近N日最高价距离（是否创新高）、近N日最低价距离（支撑）、高低价范围的收缩/扩张。",
         "mutation_directions": [
-          "Test VWAP deviation 60d: this volatility signal combined with overextension (Ref($close,1)/Mean($close,60)-1) may create a strong composite for stocks that are both overextended AND volatile",
-          "Test volume-weighted amplitude: ($volume*(Ref($high,1)-Ref($low,1)))/Mean($volume*Ref($close,1),10) — weight each day's range by its volume, capturing liquidity-adjusted volatility"
+          "测试近期高低价极值距离：$close/Max($high,20)-1（距20日高点的回撤）和 $close/Min($low,20)-1（距20日低点的反弹），Alpha158有MAX/MIN但用$close不用$high/$low",
+          "测试高低价范围的趋势：Std($high,20)/Mean($close,20) 减去 Std($low,20)/Mean($close,20)——高低价波动率不对称性"
         ],
-        "crossover_potential": "Strong crossover potential with traj_20260604T112000Z (60d MA deviation RICIR=-0.086): both are contrarian alpha signals. Composite = stocks above 60d MA with high 10d range should have strongest reversion signal."
+        "crossover_potential": "与日内振幅信号（历史最佳）组合：距N日高点的回撤 + 高振幅 = 处于高位且波动大，反转压力最强"
       },
       "parent_ids": [],
-      "created_at": "2026-06-04T03:27:43.954674+00:00"
+      "created_at": "2026-06-04T05:06:41.362731+00:00"
+    },
+    "traj_20260604T151500Z": {
+      "trajectory_id": "traj_20260604T151500Z",
+      "iteration": 6,
+      "phase": "original",
+      "hypothesis": "高低价极值距离：距近期高低点的回撤/反弹比例，以及价格区间宽度",
+      "expressions": [
+        "$close/Max($high,20)-1",
+        "Min($low,20)/$close-1",
+        "(Max($high,20)-Min($low,20))/Mean($close,20)"
+      ],
+      "ic_results": [
+        {
+          "expression": "$close/Max($high,20)-1",
+          "rank_icir": 0.049,
+          "n_days": 1699,
+          "bull_rank_icir": 0.659,
+          "bear_rank_icir": 1.639,
+          "cross_regime_stable": true,
+          "accepted": false
+        },
+        {
+          "expression": "Min($low,20)/$close-1",
+          "rank_icir": 0.054,
+          "n_days": 1699,
+          "bull_rank_icir": 0.205,
+          "bear_rank_icir": 1.446,
+          "cross_regime_stable": true,
+          "accepted": false
+        },
+        {
+          "expression": "(Max($high,20)-Min($low,20))/Mean($close,20)",
+          "rank_icir": -0.062,
+          "n_days": 1699,
+          "bull_rank_icir": -0.167,
+          "bear_rank_icir": -1.286,
+          "cross_regime_stable": true,
+          "accepted": false
+        }
+      ],
+      "best_rank_icir": -0.062,
+      "accepted_count": 0,
+      "feedback": {
+        "signal_type": "volatility",
+        "what_worked": "所有3个信号跨市场环境稳定。距高点回撤和距低点反弹均为正IC（动量），与之前的反转假设相反——在A股，处于高位的股票继续上涨，而非反转！价格区间宽度为负IC（-0.062），与日内振幅异象一致。",
+        "what_failed": "RICIR均未达0.1，但方向重要：价格区间宽度(-0.062)与日内振幅(-0.104)方向一致，属于同一波动率异象族，但强度弱一半。",
+        "market_mechanism": "价格区间宽度=(High-Low)/MA 是更长周期的波动率度量，与日内振幅捕捉相同机制（高波动预测低收益），但噪声更多。需要结合振幅的时序特征。",
+        "blind_spots": "日内振幅在10日窗口已达到最优（RICIR=-0.104）。价格区间宽度是同类信号但更弱。未测试：振幅的趋势变化（振幅是否在收缩，布林带收口信号）——振幅收缩预测突破。",
+        "mutation_directions": [
+          "振幅趋势收缩信号：Std(($high-$low)/Ref($close,1),20)/Mean(($high-$low)/Ref($close,1),20) — 振幅的变异系数，衡量振幅是否在收缩（布林带收口预测突破）",
+          "短期振幅加速：Mean(($high-$low)/Ref($close,1),5)/Mean(($high-$low)/Ref($close,1),20)-1 — 短期振幅相对长期振幅的比值（振幅动量）"
+        ],
+        "crossover_potential": "振幅收缩（Std/Mean振幅CV下降）与当前库最佳因子Mean(振幅,10)组合：高振幅但振幅开始收缩的股票，反转压力最大"
+      },
+      "parent_ids": [],
+      "created_at": "2026-06-04T05:20:45.736712+00:00"
+    },
+    "traj_20260604T153000Z": {
+      "trajectory_id": "traj_20260604T153000Z",
+      "iteration": 7,
+      "phase": "original",
+      "hypothesis": "振幅动量：短期振幅/长期振幅比值及振幅加速，捕捉波动率的变化方向",
+      "expressions": [
+        "Mean(($high-$low)/Ref($close,1),5)/Mean(($high-$low)/Ref($close,1),20)-1",
+        "Std(($high-$low)/Ref($close,1),20)/Mean(($high-$low)/Ref($close,1),20)",
+        "Delta(Mean(($high-$low)/Ref($close,1),5),10)"
+      ],
+      "ic_results": [
+        {
+          "expression": "Mean(($high-$low)/Ref($close,1),5)/Mean(($high-$low)/Ref($close,1),20)-1",
+          "rank_icir": 0.055,
+          "n_days": 1699,
+          "bull_rank_icir": -0.615,
+          "bear_rank_icir": 1.257,
+          "cross_regime_stable": false,
+          "accepted": false
+        },
+        {
+          "expression": "Std(($high-$low)/Ref($close,1),20)/Mean(($high-$low)/Ref($close,1),20)",
+          "rank_icir": -0.075,
+          "n_days": 1699,
+          "bull_rank_icir": -2.382,
+          "bear_rank_icir": 0.049,
+          "cross_regime_stable": false,
+          "accepted": false
+        },
+        {
+          "expression": "Delta(Mean(($high-$low)/Ref($close,1),5),10)",
+          "rank_icir": 0.054,
+          "n_days": 1699,
+          "bull_rank_icir": -1.284,
+          "bear_rank_icir": 0.893,
+          "cross_regime_stable": false,
+          "accepted": false
+        }
+      ],
+      "best_rank_icir": -0.075,
+      "accepted_count": 0,
+      "feedback": {
+        "signal_type": "volatility",
+        "what_worked": "振幅变异系数RICIR=-0.075较强，但牛市有效(-2.382)、熊市无效(+0.049)，不稳定。",
+        "what_failed": "振幅的动态变化（CV/加速/比值）均牛熊不一致，说明振幅的变化方向在不同市场环境含义不同。",
+        "market_mechanism": "振幅水平（均值）捕捉的是截面横向排名效应（高振幅股相对低振幅股的超额），而振幅的时序变化（纵向加速）在不同regime下方向相反，无法稳定预测。",
+        "blind_spots": "经过7次探索，最佳信号是振幅水平。Alpha158 覆盖广泛，增量空间有限。建议：(1) 换标签窗口（测试2日/10日收益），(2) 测试振幅×价格动量的交叉效应。",
+        "mutation_directions": [
+          "振幅×价格动量交叉：Mean(($high-$low)/Ref($close,1),10)×($close/Mean($close,20)-1)——高振幅且价格偏高的双重超买信号，Alpha158无此交叉形式",
+          "换用10日标签窗口验证：振幅信号在更长标签窗口下是否更强（当前用5日，换10日可能改变IC格局）"
+        ],
+        "crossover_potential": "振幅水平×均线偏离的乘积——同时捕捉波动率异象和价格超买，应强于单一信号"
+      },
+      "parent_ids": [],
+      "created_at": "2026-06-04T05:22:46.164381+00:00"
+    },
+    "traj_20260604T154500Z": {
+      "trajectory_id": "traj_20260604T154500Z",
+      "iteration": 8,
+      "phase": "original",
+      "hypothesis": "振幅×价格偏离交叉：高振幅+高均线偏离=双重超买，振幅与价格动量的相关性",
+      "expressions": [
+        "Mean(($high-$low)/Ref($close,1),10)*(Ref($close,1)/Mean($close,60)-1)",
+        "Mean(($high-$low)/Ref($close,1),10)*($close/Mean($close,20)-1)",
+        "Corr(($high-$low)/Ref($close,1),$close/Ref($close,1),20)"
+      ],
+      "ic_results": [
+        {
+          "expression": "Mean(($high-$low)/Ref($close,1),10)*(Ref($close,1)/Mean($close,60)-1)",
+          "rank_icir": -0.102,
+          "n_days": 1699,
+          "bull_rank_icir": -15.722,
+          "bear_rank_icir": -1.902,
+          "cross_regime_stable": true,
+          "accepted": false,
+          "note": "IC通过五层筛选，但回测ΔSharpe=0.000"
+        },
+        {
+          "expression": "Mean(($high-$low)/Ref($close,1),10)*($close/Mean($close,20)-1)",
+          "rank_icir": -0.083,
+          "n_days": 1699,
+          "cross_regime_stable": true,
+          "accepted": false
+        },
+        {
+          "expression": "Corr(($high-$low)/Ref($close,1),$close/Ref($close,1),20)",
+          "rank_icir": -0.106,
+          "n_days": 1699,
+          "bull_rank_icir": -0.706,
+          "bear_rank_icir": -2.205,
+          "cross_regime_stable": true,
+          "accepted": false,
+          "note": "IC通过五层筛选，但回测ΔSharpe=0.000"
+        }
+      ],
+      "best_rank_icir": -0.106,
+      "accepted_count": 0,
+      "feedback": {
+        "signal_type": "volatility",
+        "what_worked": "两个信号IC均>0.1且跨市场稳定，五层筛选均通过，但回测ΔSharpe=0——LightGBM在combined模式下已从Alpha158的振幅和动量分量隐式学习了这些乘积关系。",
+        "what_failed": "Alpha158 + LightGBM 的非线性建模能力使得手工构造的乘积/相关系数信号在combined模式下失去增量价值。这是系统性问题：任何 f(Alpha158 子集) 的组合在LightGBM中都会被自动覆盖。",
+        "market_mechanism": "LightGBM 的树模型通过分裂可以隐式学习两个特征的交叉效应，无需显式乘积特征。因此提供真正增量的因子必须捕捉 Alpha158 所有158个特征都无法表示的市场结构。",
+        "blind_spots": "关键洞察：真正有增量价值的因子需要来自 Alpha158 **完全未覆盖的数据结构**。Alpha158 覆盖了close/high/low/volume的各种统计量，但有一个盲区：**多日的序列模式**（非统计量，而是模式识别）。例如：连续N日上涨后第N+1日的收益预期、'头肩顶'类形态的代理指标。",
+        "mutation_directions": [
+          "测试序列模式代理：上涨天数的加权动量 Sum(Greater($close-Ref($close,1),0)*($close/Ref($close,1)-1),10) — 仅计算上涨日的涨幅累积，Alpha158无此条件加权形式",
+          "测试极端振幅事件的持续性：Max(($high-$low)/Ref($close,1),5)/Mean(($high-$low)/Ref($close,1),20) — 近5日最大振幅/均值，捕捉极端波动事件后的回归"
+        ],
+        "crossover_potential": "条件加权动量（仅计算上涨日涨幅）与振幅信号的crossover：在高振幅股中，上涨日的涨幅加权动量若很高，说明散户集中买入，反转概率更大"
+      },
+      "parent_ids": [],
+      "created_at": "2026-06-04T05:39:57.019019+00:00"
     }
   }
 }

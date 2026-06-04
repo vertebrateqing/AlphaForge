@@ -1,84 +1,87 @@
-# AlphaForge 因子进化记录 — 双窗口多因子选股架构 v2.0
+# AlphaForge 因子进化记录
 
-## 架构升级说明
+## 架构说明
 
-- **重置版本**: 2026-06-03
-- **建模框架**: 24M/36M双窗口独立训练 + FinalScore线性融合（α=0.30）
-- **因子筛选**: 五层逐级筛选（IC绩效→PSI漂移→相关性去冗余→Beta精简→业务逻辑）
-- **三池拆分**: short_24m（景气/量价/事件）| long_36m（价值/质量/低波动）| shared（250日反转）
-- **配比约束**: Alpha ≥ 70，Beta ≤ 30，总数 90~110
-- **Spec文档**: docs/specs/quant_research/SPEC-dual-window-factor-selection.md
+- **建模框架**: Alpha158(158特征) + 发现因子，单窗口 combined，walk-forward 月度重训
+- **测试期**: 2026-01-01 ~ 2026-05-31
+- **接受标准**: 全期 |RankICIR| ≥ 0.1 + 牛熊各 ≥ 0.05 + 方向一致 + 五层筛选
+- **Spec**: docs/specs/quant_research/SPEC-dual-window-factor-selection.md
 
 ## 进化记录
 
-_（新架构首次运行后开始记录）_
+_（首次运行后开始记录）_
 
-## Iter 1 — original — 放量涨价后价格反转
-- ID: traj_20260604T110000Z | Parent: —
-- Expressions: `($close/Ref($close,5)-1)*Mean($volume,5)/Mean($volume,20)`, `($close/Ref($close,1)-1)*($volume/Mean($volume,10))`, `Corr($close,$volume,10)*($close/Mean($close,5)-1)`
-- IC: best RankIC=-0.0087 | RankICIR=-0.047 | Days=1699 | Accepted: 0/3
-- Decision: ❌ REJECTED（全期|ICIR|<0.1，乘积形式信号噪声过高）
-- Market mechanism: A股放量涨价后零售投资者追涨被套，产生短期反转压力；但量价乘积形式放大噪声，ICIR低于阈值
-- Next direction: 分离量价信号——单独测试量比异常（Mean($volume,5)/Mean($volume,20)-1）不乘价格，信号更纯净
+## Iter 1 — original — 短期价格动量反转
+- ID: traj_20260604T140000Z
+- 表达式: `Ref($close,1)/Ref($close,6)-1`, `Mean($close,5)/Mean($close,20)-1`, `Slope($close,10)/Mean($close,10)`
+- IC: best RankICIR=-0.051 | Days=1699 | 接受: 0/3
+- 决策: ❌ 拒绝（RICIR<0.1，短期价格反转信号上限约-0.05）
+- 市场机制: A股散户追涨使短期强势股承压，但信号已被市场充分定价，Alpha衰减
+- 下一方向: 量价背离信号——价涨量缩比价涨量增反转更强（Ref($close,1)/Ref($close,6) / 量比）
 
-## Iter 2 — original — 短期价格均值回归反转
-- ID: traj_20260604T111500Z | Parent: —
-- Expressions: `$close/Ref($close,5)-1`, `Ref($close,1)/Mean($close,20)-1`, `(Mean($close,3)-Mean($close,15))/Std($close,15)`
-- IC: best RankICIR=-0.053 | Days=1699 | Accepted: 0/3
-- Decision: ❌ REJECTED（|ICIR|~0.053<0.1，信号方向正确但强度不足）
-- Market mechanism: A股均值回归效应跨牛熊稳定，但20日MA偏离信号强度弱；需更长窗口（60日）或标准化偏离增强
-- Next direction: 延长MA窗口至60日（Ref($close,1)/Mean($close,60)-1）或用z-score标准化偏离（($close-Mean($close,20))/Std($close,20)）
+## Iter 2 — original — 量价背离反转信号
+- ID: traj_20260604T141500Z
+- 表达式: `(价格动量/量比)`, `Corr($close,$volume,10)`, `(10日动量-量价相关)`
+- IC: best RankICIR=-0.187（Corr量价相关） | Days=1699 | 接受: 0/3
+- 决策: ❌ 拒绝（IC强但Layer4失败：Corr($close,$volume,10)是Alpha158 CORR10重命名，复合信号亦是Alpha158分量线性组合）
+- 市场机制: 量价高相关=机构主导方向性成交，预测均值回归；但已被Alpha158覆盖
+- 下一方向: 测试量价相关的变化率 Delta(Corr($close,$volume,10),5)——Alpha158无此形式，是真正的增量信号
 
-## Iter 3 — original — 量比异常与长均线偏离
-- ID: traj_20260604T112000Z | Parent: —
-- Expressions: `Mean($volume,5)/Mean($volume,20)-1`, `Ref($close,1)/Mean($close,60)-1`, `($close-Mean($close,20))/Std($close,20)`
-- IC: best RankICIR=-0.085 | Days=1699 | Accepted: 0/3
-- Decision: ❌ REJECTED（最强信号|ICIR|=0.085，接近但未达0.1阈值）
-- Market mechanism: 60日均线偏离捕捉中期过度涨幅后的机构再平衡反转，跨牛熊稳定；量比牛熊不一致
-- Next direction: 延长至120日均线（Ref($close,1)/Mean($close,120)-1）或用VWAP替代收盘价
+## Iter 3 — original — 量价相关强度与变化率
+- ID: traj_20260604T143000Z
+- 表达式: `Delta(Corr,5)`, `Corr20-Corr5`, `Mean(Abs(Corr($close,$volume,5)),10)`
+- IC: best RankICIR=-0.125（绝对值相关强度）| 接受: 0/3
+- 决策: ❌ 拒绝（IC通过五层筛选，但回测ΔSharpe=0.000——LightGBM已从Alpha158 CORR族中隐式覆盖）
+- 市场机制: Alpha158 CORR因子族完整覆盖量价相关空间，任何变体在combined模式下均无增量
+- 下一方向: 完全跳出量价相关——探索K线形态不对称性($close-$low)/($high-$low)或连续涨跌天数Sum(Sign,10)
 
-## Iter 4 — original — 中长期均线偏离窗口探索
-- ID: traj_20260604T112500Z | Parent: —
-- Expressions: `Ref($close,1)/Mean($close,120)-1`, `Ref($vwap,1)/Mean($vwap,60)-1`, `Ref($close,1)/Ref($close,60)-1`
-- IC: best RankICIR=-0.086（VWAP偏离60日）| Days=1699 | Accepted: 0/3
-- Decision: ❌ REJECTED（最优窗口即为60日，继续拉长无效；VWAP与收盘价高度相关无增量）
-- Market mechanism: 60日MA偏离是该机制的最优形式，线性偏离优于z-score标准化
-- Next direction: 换策略——用波动率标准化偏离或日内结构信号突破0.1阈值
+## Iter 4 — original — K线位置与涨跌天数
+- ID: traj_20260604T145000Z
+- 表达式: `($close-$low)/($high-$low)`, `Mean(K线位置,5)`, `Sum(Sign,10)`
+- IC: best RankICIR=+0.019 | 接受: 0/3
+- 决策: ❌ 拒绝（IC极弱<0.02，Alpha158 K线族已覆盖，无增量）
+- 市场机制: 日内K线位置对A股未来5日收益几乎无预测力
+- 下一方向: VWAP偏离信号——$close/$vwap-1，Alpha158无此形式，捕捉尾盘强弱
 
-## Iter 5 — original — z-score偏离与日内开收比
-- ID: traj_20260604T113000Z | Parent: —  
-- Expressions: `(Ref($close,1)-Mean($close,60))/Std($close,60)`, `Ref($close,1)/Ref($open,1)-1`, `Mean(Ref($close,1)/Ref($open,1)-1,5)`
-- IC: best RankICIR=-0.051 | Days=1699 | Accepted: 0/3
-- Decision: ❌ REJECTED（z-score标准化反而更弱，日内开收比信号弱）
-- Market mechanism: 线性MA偏离优于z-score形式；极端偏离在截面排名后已被处理，无需额外标准化
-- Next direction: 彻底换维度——测试隔夜跳空（信息效应）和日内振幅（波动率代理）
+## Iter 5 — original — VWAP偏离均值回归
+- ID: traj_20260604T150000Z
+- 表达式: `$close/$vwap-1`, `Mean($close/$vwap-1,5)`, `$vwap/Mean($vwap,20)-1`
+- IC: best RankICIR=-0.057（VWAP均线偏离）| 接受: 0/3
+- 决策: ❌ 拒绝（VWAP与收盘价高度相关，无法提供超出Alpha158的增量）
+- 市场机制: A股尾盘集合竞价使收盘价向VWAP靠拢，两者差异极小，VWAP替代无效
+- 下一方向: 高低价极值距离——$close/Max($high,20)-1（距高点回撤），Alpha158的MAX/MIN用$close，用$high/$low是新维度
 
-## Iter 6 — original — 隔夜跳空与日内振幅
-- ID: traj_20260604T113500Z | Parent: —
-- Expressions: `Ref($open,1)/Ref($close,2)-1`, `(Ref($high,1)-Ref($low,1))/Ref($close,2)`, `Mean((Ref($high,1)-Ref($low,1))/Ref($close,2),5)`
-- IC: best RankICIR=-0.092（5日均振幅）| Days=1699 | Accepted: 0/3
-- Decision: ❌ REJECTED（5日振幅RICIR=-0.092，接近但未达0.1；隔夜跳空不稳定）
-- Market mechanism: 日内振幅=波动率代理，高振幅预测负收益（低波动异象日频版）；10日平均可能突破阈值
-- Next direction: 延长平滑窗口至10日（Mean((Ref($high,1)-Ref($low,1))/Ref($close,2),10)）
+## Iter 6 — original — 高低极值距离与价格区间
+- ID: traj_20260604T151500Z
+- 表达式: `$close/Max($high,20)-1`, `Min($low,20)/$close-1`, `(Max-Min)/MA20`
+- IC: best RankICIR=-0.062（价格区间宽度）| 接受: 0/3
+- 决策: ❌ 拒绝（价格区间宽度与日内振幅异象同族但更弱，距高低点信号为正IC=动量非反转）
+- 市场机制: 价格区间宽度是日内振幅的低频版本，信号同向但强度减半
+- 下一方向: 振幅短长期比值（振幅动量）——短期振幅/长期振幅，Alpha158无此形式
 
-## Iter 7 — original — 10日振幅波动率异象 ✅ 首个接受因子
-- ID: traj_20260604T114000Z | Parent: —
-- Expressions: `Mean((Ref($high,1)-Ref($low,1))/Ref($close,2),10)`, `Mean((...),3)`, `Std($close,20)/Mean($close,20)`
-- IC: best RankIC=-0.010 | RankICIR=-0.104 | Days=1699 | Accepted: 1/3
-- Decision: ✅ ACCEPTED（库: 1个因子  Alpha:1 Beta:0 long_36m:1）
-- Market mechanism: 10日平均日内振幅越高预测未来5日收益越低，跨牛熊稳定（bull_RICIR=-0.227 bear_RICIR=-2.952）；A股机构规避高波动股带来的低波动溢价
-- Next direction: mutation——与60日MA偏离信号组合（两者均为contrarian alpha，互补性强）
+## Iter 7 — original — 振幅动量与变异系数
+- ID: traj_20260604T153000Z
+- 表达式: `短振幅/长振幅`, `振幅CV`, `Delta(振幅5日,10)`
+- IC: best RankICIR=-0.075 | 接受: 0/3
+- 决策: ❌ 拒绝（振幅时序变化牛熊不稳定）
+- 下一方向: 振幅×均线偏离交叉信号
 
----
+## Iter 8 — original — 振幅×价格偏离交叉
+- ID: traj_20260604T154500Z
+- 表达式: `振幅10日×60日均线偏离`, `振幅10日×20日均线偏离`, `Corr(振幅,日收益,20)`
+- IC: best RankICIR=-0.106（Corr）| 接受: 0/3
+- 决策: ❌ 拒绝（IC通过五层，但回测ΔSharpe=0.000——LightGBM从Alpha158分量隐式学习了乘积关系）
+- 市场机制: 关键发现——任何Alpha158子集的线性/乘积组合在LightGBM combined模式下均无增量
+- 下一方向: 条件加权动量Sum(Greater(上涨,0)×涨幅,10)——仅计算上涨日的累积涨幅，Alpha158无此条件形式
+- ID: traj_20260604T153000Z
+- 表达式: `短振幅/长振幅`, `振幅CV`, `Delta(振幅5日,10)`
+- IC: best RankICIR=-0.075（振幅CV）| 接受: 0/3
+- 决策: ❌ 拒绝（振幅的时序变化牛熊不稳定，振幅水平才是有效维度）
+- 市场机制: 振幅水平（均值）是截面排名效应，振幅时序变化在不同regime方向相反
+- 下一方向: 振幅×价格偏离的交叉信号（双重超买），或直接测试振幅信号在组合变体
 
 ## 因子库状态
 
-| 池 | 已入选 | Alpha | Beta |
-|----|--------|-------|------|
-| short_24m | 0 | 0 | 0 |
-| long_36m  | 0 | 0 | 0 |
-| shared    | 0 | 0 | 0 |
-| long_36m  | 1 | 1 | 0 |
-| **合计**  | **1** | **1** | **0** |
-
-配比合规: 待填充（目标：Alpha≥70，Beta≤30，总数90~110）
+| 总计 | 最优 RankICIR |
+|------|--------------|
+| 0 | — |
