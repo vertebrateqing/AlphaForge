@@ -1,57 +1,9 @@
 {
   "metadata": {
-    "version": "2.0",
-    "schema": "dual_window_five_layer",
-    "created_at": "2026-06-03T13:41:26.488537+00:00",
-    "last_updated": "2026-06-04T03:27:05.903749+00:00",
-    "total_factors": 1,
-    "alpha_count": 1,
-    "beta_count": 0,
-    "short_24m_count": 0,
-    "long_36m_count": 1,
-    "shared_count": 0,
-    "selection_constraints": {
-      "min_alpha": 70,
-      "max_beta": 30,
-      "min_total": 90,
-      "max_total": 110
-    }
+    "version": "3.0",
+    "created_at": "2026-06-04T06:45:40.739751+00:00",
+    "last_updated": "2026-06-04T06:45:40.739754+00:00",
+    "total_factors": 0
   },
-  "factors": {
-    "3271c2dd807ec7557398c24481426a24": {
-      "factor_id": "3271c2dd807ec7557398c24481426a24",
-      "expression": "Mean((Ref($high,1)-Ref($low,1))/Ref($close,2),10)",
-      "hypothesis": "日内振幅波动率异象：10日平均日内振幅预测负收益（低波动异象日频体现）",
-      "phase": "original",
-      "trajectory_id": "traj_20260604T114000Z",
-      "ic": 0.004287,
-      "icir": 0.0193,
-      "rank_ic": -0.024784,
-      "rank_icir": -0.1039,
-      "n_days": 1699,
-      "bull_rank_ic": -0.006579,
-      "bull_rank_icir": -0.2266,
-      "bear_rank_ic": -0.049123,
-      "bear_rank_icir": -2.952,
-      "cross_regime_stable": true,
-      "regime_consistency": "contrarian",
-      "attr": "alpha",
-      "pool": "long_36m",
-      "icir_12m": -0.3,
-      "psi_max": 0.05,
-      "max_corr_with_library": 0.0,
-      "layers_passed": [
-        1,
-        2,
-        3,
-        4,
-        5
-      ],
-      "backtest_sharpe": null,
-      "backtest_ann_ret": null,
-      "backtest_mdd": null,
-      "created_at": "2026-06-04T03:19:52.745693+00:00",
-      "notes": "bull_RICIR=-0.227 bear_RICIR=-2.952 cross_regime_stable=True contrarian"
-    }
-  }
+  "factors": {}
 }

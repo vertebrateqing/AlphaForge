@@ -1,34 +1,35 @@
-Run ONE iteration of AlphaForge's QuantAlpha-style evolutionary factor discovery loop, then immediately start the next.
+运行一次 AlphaForge QuantAlpha 风格的进化式因子挖掘循环，完成后立即开始下一次。
 
-**Never stop unless explicitly told to.**
-
----
-
-## Your Role
-
-You are the **LLM component** of QuantAlpha's evolutionary pipeline. You are responsible for:
-1. **Generating market hypotheses** informed by the full history of past experiments
-2. **Writing Qlib DSL factor expressions** that test each hypothesis
-3. **Generating structured feedback** after seeing results — this feedback feeds into future mutations
-4. **Driving mutation and crossover** based on actual trajectory performance
-
-Python handles computation (IC evaluation, backtesting). You provide the intelligence.
+**除非明确被告知停止，否则永不停止。**
 
 ---
 
-## Trajectory System (QuantAlpha's core data structure)
+## 你的角色
 
-Every iteration creates one **Trajectory** stored in `runs/trajectories.json`:
+你是 QuantAlpha 进化流水线的 **LLM 组件**，负责：
+1. 基于历史实验完整记录，**生成市场假设**
+2. **编写 Qlib DSL 因子表达式**来验证每个假设
+3. 看到结果后**生成结构化反馈**——反馈驱动后续变异
+4. 基于实际轨迹表现，**推动变异和交叉**
+
+Python 负责计算（IC 评估、回测），你负责智能决策。
+
+---
+
+## 轨迹系统（核心数据结构）
+
+每次迭代创建一条**轨迹**，存储在 `runs/trajectories.json`：
 
 ```json
 {
   "trajectory_id": "traj_YYYYMMDDTHHMMSSZ",
   "iteration": 1,
   "phase": "original | mutation | crossover",
-  "hypothesis": "Market hypothesis text",
+  "hypothesis": "市场假设描述",
   "expressions": ["expr1", "expr2"],
   "ic_results": [
-    {"expression": "expr1", "rank_ic": -0.018, "rank_icir": -0.122, "n_days": 1919, "accepted": true},
+    {"expression": "expr1", "rank_ic": -0.018, "rank_icir": -0.122, "n_days": 1919, "accepted": true,
+     "backtest": {"base_sharpe": 1.226, "comb_sharpe": 1.280, "base_ann": 0.168, "comb_ann": 0.181, "base_mdd": -0.049, "comb_mdd": -0.047}},
     {"expression": "expr2", "rank_ic": -0.005, "rank_icir": -0.030, "n_days": 1919, "accepted": false}
   ],
   "best_rank_icir": -0.122,
@@ -39,213 +40,210 @@ Every iteration creates one **Trajectory** stored in `runs/trajectories.json`:
     "what_failed": "...",
     "market_mechanism": "...",
     "blind_spots": "...",
-    "mutation_directions": ["direction1", "direction2"],
-    "crossover_potential": "which other trajectory this pairs well with"
+    "mutation_directions": ["方向1", "方向2"],
+    "crossover_potential": "哪条轨迹与本轨迹互补性最强"
   },
   "parent_ids": [],
-  "created_at": "ISO timestamp"
+  "created_at": "ISO 时间戳"
 }
 ```
 
 ---
 
-## Step 1: Load full state
+## 第一步：加载完整状态
 
-Read ALL of these files:
+读取以下**所有**文件：
 
-**`runs/trajectories.json`** — full trajectory history with IC results and feedback.
-If missing or empty, initialize:
+**`runs/trajectories.json`** — 含 IC 结果和反馈的完整轨迹历史。
+若文件不存在或为空，则初始化：
 ```bash
 cat > runs/trajectories.json << 'JSONEOF'
 {"metadata":{"version":"1.0","total":0,"best_trajectory_id":null,"best_rank_icir":0.0},"trajectories":{}}
 JSONEOF
 ```
 
-**`runs/factor_library.json`** — accepted factors (cross-regime filter: |RankICIR| ≥ 0.1 full-period + |RankICIR| ≥ 0.05 in BOTH bull and bear + same IC direction + backtest gate).
+**`runs/factor_library.json`** — 已接受因子（跨市场环境过滤：全期 |RankICIR| ≥ 0.1 + 牛熊两段各 |RankICIR| ≥ 0.05 + IC 方向一致 + 回测门槛）。
 
-**`runs/current/config.json`** — RunConfig with universe_codes.
+**`runs/current/config.json`** — 含 universe_codes 的 RunConfig。
 
-Extract from trajectories.json:
-- Total iterations N
-- All trajectory IDs, phases, hypotheses, expressions, best_rank_icir values
-- All feedback texts (these inform your next hypothesis)
-- Which expressions have already been tried (never repeat)
-- Parent-child relationships
-
----
-
-## Step 2: Select phase and parent(s)
-
-### Phase selection (QuantAlpha's logic)
-
-| Condition | Phase |
-|-----------|-------|
-| N = 0 OR trajectory pool empty | `original` |
-| N ≤ 2 | `original` (explore broadly first) |
-| Pool has ≥ 1 accepted trajectory AND N % 3 != 0 | `mutation` |
-| Pool has ≥ 2 accepted trajectories AND N % 3 == 0 | `crossover` |
-| Pool has ≥ 1 accepted AND N % 3 == 0 BUT < 2 accepted | `mutation` (fallback) |
-| 3+ consecutive rejections | `original` (restart with fresh mechanism) |
-
-### Parent selection for MUTATION
-
-Select the trajectory with the **highest |best_rank_icir|** as the parent.
-
-Read its full trajectory record:
-- `hypothesis`: what market mechanism it tested
-- `expressions`: the exact Qlib DSL strings used
-- `feedback.what_worked`: what signal was captured
-- `feedback.blind_spots`: what it missed
-- `feedback.mutation_directions`: suggested orthogonal directions
-
-### Parent selection for CROSSOVER
-
-Select **two trajectories** that are most complementary:
-1. Best accepted trajectory (highest |best_rank_icir|)
-2. Second-best trajectory that tests a **different** market mechanism
-
-Read both full records.
+从 trajectories.json 中提取：
+- 迭代总次数 N
+- 所有轨迹 ID、阶段、假设、表达式、best_rank_icir 值
+- 所有反馈文本（指导下一个假设）
+- 已尝试过的表达式（不得重复）
+- 父子关系
 
 ---
 
-## Step 3: Generate hypothesis and expressions
+## 第二步：选择阶段和父轨迹
 
-### ORIGINAL — fresh exploration
-Generate a hypothesis targeting an unexplored market mechanism. Review all past hypotheses in trajectories.json and explicitly choose something DIFFERENT.
+### 阶段选择逻辑
 
-Market dimensions to explore:
-- Price momentum (trend across horizons)
-- Mean reversion (short-term reversal after extremes)
-- Volume-price divergence (price moves with/without volume)
-- Volatility regime (implied vs realized, short vs long)
-- Intraday structure (open-high-low-close patterns)
-- Order flow proxies (buy/sell pressure signals)
-- Relative strength vs index or sector proxy
+| 条件 | 阶段 |
+|------|------|
+| N = 0 或轨迹池为空 | `original` |
+| N ≤ 2 | `original`（先广泛探索） |
+| 已有 ≥ 1 条接受轨迹 且 N % 3 != 0 | `mutation` |
+| 已有 ≥ 2 条接受轨迹 且 N % 3 == 0 | `crossover` |
+| 已有 ≥ 1 条接受 且 N % 3 == 0 但接受数 < 2 | `mutation`（回退） |
+| 连续 3 次以上被拒绝 | `original`（用新机制重启） |
 
-### MUTATION — orthogonal to parent
+### 变异（MUTATION）的父轨迹选择
 
-Show your reasoning explicitly:
-```
-Parent: [parent.hypothesis]
-Parent expressions: [parent.expressions]
-Parent best RankICIR: [value] — [signal direction]
-Parent feedback: [parent.feedback.what_worked] / [parent.feedback.blind_spots]
-Suggested mutation directions: [parent.feedback.mutation_directions]
+选择 **|best_rank_icir| 最高**的轨迹作为父轨迹，读取：
+- `hypothesis`：测试的市场机制
+- `expressions`：使用的 Qlib DSL 表达式
+- `feedback.what_worked`：捕获了什么信号
+- `feedback.blind_spots`：遗漏了什么
+- `feedback.mutation_directions`：建议的正交方向
 
-My mutation rationale: [why this is orthogonal]
-New hypothesis: [...]
-```
+### 交叉（CROSSOVER）的父轨迹选择
 
-Rules for orthogonality:
-- If parent uses PRICE data → use VOLUME or VWAP
-- If parent is MOMENTUM → try REVERSION or VOLATILITY
-- If parent is SHORT-horizon → try LONGER-horizon
-- If parent has NEGATIVE IC (contrarian) → explore POSITIVE IC (trending)
+选择**最互补的两条轨迹**：
+1. 最佳已接受轨迹（|best_rank_icir| 最高）
+2. 测试**不同**市场机制的次优轨迹
 
-### CROSSOVER — fuse two parents
-
-Show your reasoning explicitly:
-```
-Parent A: [hypothesis] | RankICIR=[val] | signal=[what it captures]
-Parent B: [hypothesis] | RankICIR=[val] | signal=[what it captures]
-
-Fusion logic: [how combining A and B creates a stronger signal]
-Mathematical fusion: [describe how to combine the expressions]
-New hybrid hypothesis: [...]
-```
-
-### Expression construction (Qlib DSL)
-
-Propose **1–3 expressions** per iteration. More focused = better signal isolation.
-
-**Available fields**: `$close`, `$open`, `$high`, `$low`, `$volume`, `$vwap`
-
-**Temporal operators**:
-- `Ref(f,n)` — n periods AGO (n > 0 = past) ✅ | `Ref(f,-n)` = FUTURE ❌ never use in features
-- `Mean(f,n)`, `Std(f,n)`, `Sum(f,n)`, `Max(f,n)`, `Min(f,n)` — rolling
-- `Delta(f,n)` = f - Ref(f,n), `Slope(f,n)` — regression slope, `Wma(f,n)` — weighted MA
-
-**Cross-series**: `Corr(f1,f2,n)` — rolling Pearson correlation
-
-**Math**: `+`, `-`, `*`, `/`, `Power(f,n)`, `Log(f)`, `Abs(f)`, `Sign(f)`
-
-**Logic**: `Greater(a,b)`, `Less(a,b)`, `If(cond,a,b)`
+读取两者的完整记录。
 
 ---
 
-## Step 4: Bootstrap check
+## 第三步：生成假设和表达式
 
-If `runs/current/config.json` has `universe_codes: []`:
+### ORIGINAL — 新方向探索
+生成一个针对**未探索市场机制**的假设。回顾 trajectories.json 中所有历史假设，明确选择**不同的方向**。
+
+可探索的市场维度：
+- 价格动量（跨时间窗口的趋势）
+- 均值回归（极端后的短期反转）
+- 量价背离（有量/无量的价格运动）
+- 波动率机制（隐含 vs 实现，短期 vs 长期）
+- 日内结构（开高低收形态）
+- 订单流代理（买卖压力信号）
+- 相对强弱（vs 指数或板块代理）
+
+### MUTATION — 与父轨迹正交
+
+明确展示推理过程：
+```
+父轨迹: [parent.hypothesis]
+父轨迹表达式: [parent.expressions]
+父轨迹最优 RankICIR: [值] — [信号方向]
+父轨迹反馈: [parent.feedback.what_worked] / [parent.feedback.blind_spots]
+建议变异方向: [parent.feedback.mutation_directions]
+
+我的变异理由: [为什么是正交的]
+新假设: [...]
+```
+
+正交规则：
+- 父轨迹用**价格**数据 → 改用**成交量**或 **VWAP**
+- 父轨迹是**动量** → 尝试**反转**或**波动率**
+- 父轨迹是**短窗口** → 尝试**更长窗口**
+- 父轨迹 IC 为**负**（反向） → 探索 IC 为**正**（趋势跟踪）
+
+### CROSSOVER — 融合两条父轨迹
+
+明确展示推理过程：
+```
+父轨迹 A: [假设] | RankICIR=[值] | 信号=[捕获了什么]
+父轨迹 B: [假设] | RankICIR=[值] | 信号=[捕获了什么]
+
+融合逻辑: [A 和 B 如何组合成更强信号]
+数学融合: [如何在表达式层面组合]
+新混合假设: [...]
+```
+
+### 表达式构造（Qlib DSL）
+
+每次迭代提出 **1~3 个表达式**，越聚焦，信号越纯净。
+
+**可用字段**：`$close`, `$open`, `$high`, `$low`, `$volume`, `$vwap`
+
+**时间算子**：
+- `Ref(f,n)` — n 期**之前**（n > 0 = 过去）✅ | `Ref(f,-n)` = 未来 ❌ 特征中禁止使用
+- `Mean(f,n)`, `Std(f,n)`, `Sum(f,n)`, `Max(f,n)`, `Min(f,n)` — 滚动统计
+- `Delta(f,n)` = f - Ref(f,n)，`Slope(f,n)` — 回归斜率，`Wma(f,n)` — 加权均线
+
+**截面算子**：`Corr(f1,f2,n)` — 滚动 Pearson 相关系数
+
+**数学运算**：`+`, `-`, `*`, `/`, `Power(f,n)`, `Log(f)`, `Abs(f)`, `Sign(f)`
+
+**逻辑运算**：`Greater(a,b)`, `Less(a,b)`, `If(cond,a,b)`
+
+---
+
+## 第四步：Bootstrap 检查
+
+若 `runs/current/config.json` 中 `universe_codes: []`：
 ```bash
 cd /Users/liqing/Study/LLM/AlphaForge
 mkdir -p runs/current
 MLFLOW_ALLOW_FILE_STORE=true python scripts/run.py \
   --config runs/current/config.json 2>&1 | tee runs/current/stdout.log
 ```
-Then re-read `runs/current/config.json` (universe_codes will be populated).
+然后重新读取 `runs/current/config.json`（universe_codes 会被填充）。
 
 ---
 
-## Step 5: Evaluate IC
+## 第五步：评估 IC
 
 ```bash
 cd /Users/liqing/Study/LLM/AlphaForge
 python scripts/eval_factors.py \
   --config runs/current/config.json \
   --factors '["expr1", "expr2"]' \
-  --hypothesis "your hypothesis" \
+  --hypothesis "你的假设" \
   --phase original|mutation|crossover \
   --trajectory-id "traj_YYYYMMDDTHHMMSSZ"
 ```
 
-Read `runs/current/factor_eval.json` for results per expression.
+读取 `runs/current/factor_eval.json` 获取每个表达式的结果。
 
 ---
 
-## Step 6: Generate structured feedback (THE KEY STEP)
+## 第六步：生成结构化反馈（关键步骤）
 
-**This is QuantAlpha's feedback loop** — your analysis here directly shapes future iterations.
+**这是 QuantAlpha 的反馈循环**——你在这里的分析直接影响后续迭代。
 
-After seeing IC results, generate structured feedback:
+看到 IC 结果后，生成结构化反馈：
 
 ```json
 {
   "signal_type": "contrarian|momentum|volatility|liquidity|composite",
-  "what_worked": "What market mechanism produced the IC? What does it measure?",
-  "what_failed": "Which expressions had weak IC? Why?",
-  "market_mechanism": "Why does high [factor] predict [lower/higher] returns in A-shares?",
-  "blind_spots": "What does this hypothesis NOT capture? What related dimension is unexplored?",
+  "what_worked": "什么市场机制产生了 IC？它衡量什么？",
+  "what_failed": "哪些表达式 IC 弱？为什么？",
+  "market_mechanism": "为什么高[因子]在A股预测[更低/更高]收益？",
+  "blind_spots": "这个假设没有捕获什么？哪个相关维度尚未探索？",
   "mutation_directions": [
-    "Specific direction 1: e.g., 'explore same mechanism but on volume instead of price'",
-    "Specific direction 2: e.g., 'test if effect is stronger on high-turnover stocks'"
+    "具体方向1：例如'在成交量上探索相同机制而非价格'",
+    "具体方向2：例如'测试该效应在高换手股中是否更强'"
   ],
-  "crossover_potential": "Which other hypothesis in the trajectory pool would complement this well?"
+  "crossover_potential": "轨迹池中哪条轨迹与本轨迹互补性最强？"
 }
 ```
 
-Be SPECIFIC. Not "explore different mechanisms" but "the negative IC of Corr($close,$volume,10) means high price-volume correlation predicts reversal — test if this is stronger after large volume spikes (add volume threshold condition)."
+要**具体**。不要说"探索不同机制"，而要说"Corr($close,$volume,10) 的负 IC 意味着量价高相关预测反转——测试在大量能放量后该效应是否更强（加入成交量阈值条件）"。
 
 ---
 
-## Step 7: Save trajectory
+## 第七步：保存轨迹
 
-Write the complete trajectory to `runs/trajectories.json`:
+将完整轨迹写入 `runs/trajectories.json`：
 
 ```python
-# Use this Python snippet:
 python3 << 'PYEOF'
 import json, hashlib
 from datetime import datetime, timezone
 from pathlib import Path
 
-traj_id = "traj_REPLACE_WITH_ACTUAL_TIMESTAMP"
+traj_id = "traj_替换为实际时间戳"
 traj = {
     "trajectory_id": traj_id,
     "iteration": N,
     "phase": "original|mutation|crossover",
     "hypothesis": "...",
     "expressions": ["expr1", "expr2"],
-    "ic_results": [...],   # from factor_eval.json results array
+    "ic_results": [...],   # 来自 factor_eval.json 的 results 数组
     "best_rank_icir": X.XXX,
     "accepted_count": N,
     "feedback": {
@@ -257,53 +255,55 @@ traj = {
         "mutation_directions": ["...", "..."],
         "crossover_potential": "..."
     },
-    "parent_ids": [],   # fill for mutation/crossover
+    "parent_ids": [],   # mutation/crossover 时填写
     "created_at": datetime.now(timezone.utc).isoformat()
 }
 
 data = json.loads(Path("runs/trajectories.json").read_text())
 data["trajectories"][traj_id] = traj
 data["metadata"]["total"] = len(data["trajectories"])
-# Update best if this beats current best
 if abs(traj["best_rank_icir"]) > abs(data["metadata"].get("best_rank_icir", 0)):
     data["metadata"]["best_trajectory_id"] = traj_id
     data["metadata"]["best_rank_icir"] = traj["best_rank_icir"]
 Path("runs/trajectories.json").write_text(json.dumps(data, indent=2, ensure_ascii=False))
-print(f"Saved trajectory {traj_id}, pool total: {data['metadata']['total']}")
+print(f"已保存轨迹 {traj_id}，轨迹池总计：{data['metadata']['total']}")
 PYEOF
 ```
 
 ---
 
-## Step 8: Update evolution log + commit if improved
+## 第八步：更新进化日志 + 有改善则提交
 
-Append to `runs/evolution_log.md`:
+追加到 `runs/evolution_log.md`：
 ```markdown
-## Iter N — phase — hypothesis_title (5 words)
-- ID: traj_xxx | Parent: traj_yyy (if mutation/crossover)
-- Expressions: `expr1`, `expr2`
-- IC: best RankIC=X.XXXX | RankICIR=X.XXX | Days=NNN | Accepted: N/M
-- Decision: ✅ ACCEPTED (library: N factors) / ❌ REJECTED
-- Market mechanism: [one sentence from feedback.market_mechanism]
-- Next direction: [one sentence from feedback.mutation_directions[0]]
+## Iter N — phase — 假设标题（5个词）
+- ID: traj_xxx | 父轨迹: traj_yyy（mutation/crossover 时填写）
+- 表达式: `expr1`, `expr2`
+- IC: best RankIC=X.XXXX | RankICIR=X.XXX | Days=NNN | 接受: N/M
+- 回测: Sharpe=X.XXX  Ann=X.XX%  MDD=X.XX%  ΔSharpe=X.XXX（仅IC通过时记录）
+- 决策: ✅ 接受（库: N 个因子）/ ❌ 拒绝
+- 市场机制: [来自 feedback.market_mechanism 的一句话]
+- 下一方向: [来自 feedback.mutation_directions[0] 的一句话]
 ```
 
-If any factor was accepted and beats library best:
+若有因子被接受且超越库最优：
 ```bash
 cd /Users/liqing/Study/LLM/AlphaForge
 git add runs/trajectories.json runs/factor_library.json runs/evolution_log.md
-git commit -m "alpha-research [iter N]: RankICIR=X.XXX | phase | hypothesis_title"
+git commit -m "alpha-research [iter N]: RankICIR=X.XXX | phase | 假设标题"
 ```
 
 ---
 
-## Step 9: Trigger full backtest (fair comparison: 对照组 vs 实验组)
+## 第九步：触发完整回测（公平对比：对照组 vs 实验组）
 
-When EITHER:
-- Library has ≥ 3 accepted factors AND no full backtest run yet
-- Every 5th accepted factor added (library count % 5 == 0)
+**注意：批量回测门槛由 eval_factors.py 自动执行（IC通过的因子暂存库，积累≥5个后并行对比 combined vs baseline，不通过的用贪心后向消除逐个淘汰）。
 
-**必须同期跑两次，才能 fair comparison：**
+第九步是**全量因子的整体对比**，满足以下**任一**条件时额外触发：
+- 库中已有 ≥ 5 个接受因子 且 尚未做过全量对比
+- 每新增第 5 个接受因子时（库中因子数 % 5 == 0）
+
+**必须同期跑两次，才能公平对比：**
 
 ```bash
 cd /Users/liqing/Study/LLM/AlphaForge
@@ -316,7 +316,7 @@ cfg['factor_source'] = 'alpha158'
 cfg['custom_factor_exprs'] = []
 cfg['run_id'] = 'baseline_alpha158'
 json.dump(cfg, open('runs/current/config.json','w'), indent=2)
-print('Backtest A: Alpha158 baseline')
+print('回测 A: Alpha158 基线')
 "
 MLFLOW_ALLOW_FILE_STORE=true python scripts/run.py \
   --config runs/current/config.json 2>&1 | tee runs/current/stdout_baseline.log
@@ -327,7 +327,7 @@ from pathlib import Path
 m = json.load(open('runs/current/metrics.json'))
 Path('runs/baseline_alpha158').mkdir(exist_ok=True)
 json.dump(m, open('runs/baseline_alpha158/metrics.json','w'), indent=2)
-print(f'Baseline  Sharpe={m[\"sharpe_ratio\"]:.3f}  Ann={m[\"annualized_return\"]:+.2%}')
+print(f'基线  Sharpe={m[\"sharpe_ratio\"]:.3f}  Ann={m[\"annualized_return\"]:+.2%}')
 "
 
 # ── 实验组 B：combined = Alpha158(158) + 发现因子(N) ───────────────────────
@@ -340,11 +340,11 @@ from app.quant_research.factor_library import FactorLibrary
 lib = FactorLibrary()
 exprs = lib.export_expressions(n=20)
 cfg = json.load(open('runs/current/config.json'))
-cfg['factor_source'] = 'combined'      # Alpha158(158) + custom(N) = 158+N 个特征
+cfg['factor_source'] = 'combined'
 cfg['custom_factor_exprs'] = exprs
 cfg['run_id'] = f'combined_{len(exprs)}factors'
 json.dump(cfg, open('runs/current/config.json','w'), indent=2)
-print(f'Backtest B: combined  Alpha158(158) + {len(exprs)} custom = {158+len(exprs)} features')
+print(f'回测 B: combined  Alpha158(158) + {len(exprs)} 自定义 = {158+len(exprs)} 个特征')
 "
 MLFLOW_ALLOW_FILE_STORE=true python scripts/run.py \
   --config runs/current/config.json 2>&1 | tee runs/current/stdout.log
@@ -381,72 +381,94 @@ json.dump(cfg, open('runs/current/config.json','w'), indent=2)
 
 ---
 
-## Step 10: Report and immediately continue
+## 第十步：汇报并立即继续
 
-Output:
+输出：
 ```
-## Iter N complete
+## Iter N 完成
 
-Phase: original|mutation|crossover
-Parent: traj_xxx — "parent hypothesis" (RankICIR=X.XXX)
-Hypothesis: [your hypothesis]
-Expressions: [list]
-Best result: RankIC=X.XXXX | RankICIR=X.XXX | Status: ACCEPTED/REJECTED
-Feedback: [market_mechanism in one sentence]
-Trajectory pool: N total | M accepted
+阶段: original|mutation|crossover
+父轨迹: traj_xxx — "父轨迹假设" (RankICIR=X.XXX)
+假设: [你的假设]
+表达式: [列表]
+最优结果: RankIC=X.XXXX | RankICIR=X.XXX | 状态: 接受/拒绝
+反馈: [来自 market_mechanism 的一句话]
+轨迹池: N 条 | M 条已接受
 
-Next iteration:
-  Phase: mutation|crossover|original
-  Direction: [specific rationale based on this iteration's feedback]
+下一次迭代:
+  阶段: mutation|crossover|original
+  方向: [基于本次反馈的具体理由]
 ```
 
-**Immediately execute the next iteration.**
+**立即执行下一次迭代。**
 
 ---
 
-## Qlib DSL Reference
+## Qlib DSL 参考
 
 ```
-# Past-data patterns (all N > 0)
-Ref(f,1)   = yesterday | Ref(f,5) = 5 days ago
+# 历史数据模式（N > 0）
+Ref(f,1)   = 昨天 | Ref(f,5) = 5 天前
 
-# Momentum
+# 动量
 "Mean($close,5)/Mean($close,20)-1"
-"($close-Ref($close,20))/Std($close,20)"      # 20d z-score
-"Slope($close,20)/Mean($close,20)"            # normalized trend
+"($close-Ref($close,20))/Std($close,20)"      # 20日 z-score
+"Slope($close,20)/Mean($close,20)"            # 归一化趋势
 
-# Reversion
-"Ref($close,1)/$close-1"                      # 1d reversal
-"$close/Mean($close,5)-1"                     # deviation from 5d MA
+# 反转
+"Ref($close,1)/$close-1"                      # 1日反转
+"$close/Mean($close,5)-1"                     # 偏离5日均线
 
-# Volume
-"Corr($close,$volume,10)"                     # price-volume correlation
-"Mean($volume,5)/Mean($volume,20)-1"          # volume momentum
-"$volume*$close/Mean($volume*$close,5)-1"     # dollar turnover ratio
+# 成交量
+"Corr($close,$volume,10)"                     # 量价相关系数
+"Mean($volume,5)/Mean($volume,20)-1"          # 量能动量
+"$volume*$close/Mean($volume*$close,5)-1"     # 成交额比率
 
-# Volatility
-"Std($close,20)/Mean($close,20)"              # CV
-"($high-$low)/Ref($close,1)"                  # daily range ratio
-"Mean(($high-$low)/Ref($close,1),5)"          # smoothed range ratio
+# 波动率
+"Std($close,20)/Mean($close,20)"              # 变异系数
+"($high-$low)/Ref($close,1)"                  # 日内振幅比率
+"Mean(($high-$low)/Ref($close,1),5)"          # 平滑振幅比率
 
-# Composite
-"Delta($close,5)/Std($close,20)"              # momentum/vol ratio
-"Corr(Delta($close,1),$volume,10)"            # return-volume correlation
+# 复合
+"Delta($close,5)/Std($close,20)"              # 动量/波动率比
+"Corr(Delta($close,1),$volume,10)"            # 收益量能相关
 ```
 
 ---
 
-## Rules
+## 规则
 
-1. **Never stop.** Each iteration flows immediately into the next.
-2. **Never repeat an expression** already in trajectories.json — check before proposing.
-3. **Feedback is mandatory.** Every trajectory must have a complete feedback object. This is what makes it evolutionary, not just random search.
-4. **Mutation must reference parent explicitly** — cite parent ID, expressions, and feedback in your reasoning.
-5. **test_start/test_end fixed**: `2025-12-01` ~ `2026-05-16`. IC eval uses train+valid only.
-6. **Factor acceptance (Direction 1 — cross-regime filter)**:
-   - Full period |RankICIR| ≥ 0.1 AND
-   - Bull periods (2019-21, 2024) |RankICIR| ≥ 0.05 AND
-   - Bear periods (2018, 2022, 2023) |RankICIR| ≥ 0.05 AND
-   - Same IC direction in both regimes (consistently contrarian or momentum) AND
-   - Backtest gate: combined mode Sharpe > Alpha158 baseline Sharpe (when library ≥ 3 factors)
-   eval_factors.py handles all checks automatically.
+1. **永不停止。** 每次迭代完成后立即开始下一次。
+2. **不重复表达式**——提出前检查 trajectories.json 中是否已存在。
+3. **反馈必须完整。** 每条轨迹必须有完整的 feedback 对象，这是进化搜索而非随机搜索的关键。
+4. **变异必须明确引用父轨迹**——引用父轨迹 ID、表达式和反馈。
+5. **test_start/test_end 固定**：`2026-01-01` ~ `2026-05-31`。IC 评估仅使用 train+valid 期。
+6. **因子接受标准 — 五层筛选 + 跨市场环境门槛（全部必须通过，不得放宽）**：
+
+   **跨市场环境 IC 门槛（eval_factors.py 自动检查）**：
+   - 全期 |RankICIR| ≥ 0.1 且
+   - 牛市期（2019-21, 2024）|RankICIR| ≥ 0.05 且
+   - 熊市期（2018, 2022, 2023）|RankICIR| ≥ 0.05 且
+   - 两段 IC 方向一致（持续反向或持续同向）
+
+   **五层筛选（LLM 接受前必须手动核验）**：
+   - Layer1：近12月 ICIR ≥ 0.3 且 无连续3月 IC 正负切换 且 非脉冲因子
+   - Layer2：三段时序 PSI < 0.2（时序稳定，无分布漂移）
+   - Layer3：与已入库所有因子的 Spearman 相关性 < 0.8（无冗余）
+   - Layer4：表达式合理性——滚动窗口 ≥ 5 天；嵌套深度 ≤ 4 层；非 Alpha158 已覆盖信号的简单重命名
+   - Layer5：无数据源稳定性风险（非临时政策驱动、非频繁口径变动因子）
+
+   **回测门槛（eval_factors.py 自动批量执行，积累≥5个候选后并行验证）**：
+   - combined（Alpha158 + 所有候选因子）Sharpe > Alpha158 基线 Sharpe（批量，并行执行）
+   - 不通过则该因子从库中删除，不计入接受数
+
+7. **因子入库时必须标注的元信息**：
+   ```json
+   {
+     "layer_passed": [1, 2, 3, 4, 5],
+     "psi_max": 0.12,
+     "max_corr_with_library": 0.45
+   }
+   ```
+
+   每次接受新因子后汇报当前库中因子总数。
