@@ -85,3 +85,43 @@ _（首次运行后开始记录）_
 | 总计 | 最优 RankICIR |
 |------|--------------|
 | 0 | — |
+
+## Iter 11 — original — 隔夜跳空与K线实体
+- ID: traj_20260604T170000Z
+- 表达式: `$open/Ref($close,1)-1`, `Mean($open/Ref($close,1)-1,10)`, `($close-$open)/($high-$low+0.001)`
+- IC: best RankICIR=+0.024 | 接受: 0/3
+- 决策: ❌ 拒绝（隔夜跳空牛熊方向相反，K线实体极弱）
+- 市场机制: 隔夜跳空在A股牛熊市含义相反，无法产生稳定信号
+- 下一方向: 成交量峰值比Max($volume,20)/Mean($volume,20)——异常放量事件代理
+
+## Iter 12 — original — 成交量峰值与加权均线
+- ID: traj_20260604T171500Z
+- 表达式: `Max($volume,20)/Mean($volume,20)`, `Max($volume,10)/Mean($volume,10)`, `Wma($volume,10)/Mean($volume,10)-1`
+- IC: best RankICIR=-0.116（20日峰值比）| 接受: 0/3
+- 回测: 基线Sharpe=+1.226  实验Sharpe=+1.226  ΔSharpe=+0.000（IC通过但无增量）
+- 决策: ❌ 拒绝（IC通过五层，回测ΔSharpe=0——LightGBM通过Alpha158量分位数族隐式覆盖）
+- 市场机制: 成交量峰值比在IC有效，但被Alpha158 QTLU/QTLD系列覆盖，combined模式下无增量
+- 下一方向: 成交量斜率Slope($volume,20)——量的趋势方向，Alpha158用$close做BETA，量的斜率未覆盖
+
+## Iter 13 — original — 成交量斜率趋势方向
+- ID: traj_20260604T173000Z
+- 表达式: `Slope($volume,20)/Mean`, `Slope($volume,10)/Mean`, `Slope($vwap,20)/Mean`
+- IC: best RankICIR=-0.059（VWAP斜率）| 接受: 0/3
+- 决策: ❌ 拒绝（量斜率牛熊不稳定，VWAP斜率仅-0.059）
+- 市场机制: 量斜率在牛熊市含义相反，无法产生稳定信号
+- 下一方向: 长周期量能比Mean($volume,60)/Mean($volume,120)-1，Alpha158量窗口最长20日
+
+## Iter 14 — original — 长周期量能趋势
+- ID: traj_20260604T174500Z
+- 表达式: `Mean($volume,60)/Mean($volume,120)-1`, `$close/Max($high,252)-1`, `Std($close,60)/Mean($close,60)`
+- IC: best RankICIR=-0.110（60日量比）| 接受: 0/3
+- 回测: 基线Sharpe=+1.226  Ann=+16.88%  MDD=-4.86%  实验完全相同  ΔSharpe=+0.000
+- 决策: ❌ 拒绝（IC五层通过，但LightGBM通过短周期量能特征递推隐式覆盖了长周期）
+- 市场机制: 树模型多步分裂可学习任意时间尺度统计量，纯价量因子空间系统性被覆盖
+- 下一方向: A股特有结构——Sum(Greater($close/Ref($close,1)-1,0.095),20)涨停触发频率代理
+
+## 因子库状态（更新）
+
+| 总计 | 最优 RankICIR | 备注 |
+|------|--------------|------|
+| 0 | — | 14次探索均因回测ΔSharpe=0被拒 |

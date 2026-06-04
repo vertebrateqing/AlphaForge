@@ -1,7 +1,7 @@
 {
   "metadata": {
     "version": "2.0",
-    "total": 8,
+    "total": 14,
     "best_trajectory_id": "traj_20260604T141500Z",
     "best_rank_icir": -0.187,
     "created_at": "2026-06-04T03:50:53.707164+00:00"
@@ -441,6 +441,339 @@
       },
       "parent_ids": [],
       "created_at": "2026-06-04T05:39:57.019019+00:00"
+    },
+    "traj_20260604T160000Z": {
+      "trajectory_id": "traj_20260604T160000Z",
+      "iteration": 9,
+      "phase": "original",
+      "hypothesis": "条件加权动量：仅计算上涨日涨幅，捕捉散户单向追涨强度；极端振幅事件代理",
+      "expressions": [
+        "Sum(Greater($close-Ref($close,1),0)*($close/Ref($close,1)-1),10)",
+        "Sum(Greater($close-Ref($close,1),0)*($close/Ref($close,1)-1),10)/(Sum(Greater($close-Ref($close,1),0),10)+0.001)",
+        "Max(($high-$low)/Ref($close,1),5)/Mean(($high-$low)/Ref($close,1),20)"
+      ],
+      "ic_results": [
+        {
+          "expression": "Sum(Greater($close-Ref($close,1),0)*($close/Ref($close,1)-1),10)",
+          "rank_icir": -0.09,
+          "n_days": 1699,
+          "bull_rank_icir": 0.016,
+          "bear_rank_icir": -2.143,
+          "cross_regime_stable": false,
+          "accepted": false
+        },
+        {
+          "expression": "Sum(Greater($close-Ref($close,1),0)*($close/Ref($close,1)-1),10)/(Sum(Greater($close-Ref($close,1),0),10)+0.001)",
+          "rank_icir": -0.094,
+          "n_days": 1699,
+          "bull_rank_icir": -0.191,
+          "bear_rank_icir": -1.933,
+          "cross_regime_stable": false,
+          "accepted": false
+        },
+        {
+          "expression": "Max(($high-$low)/Ref($close,1),5)/Mean(($high-$low)/Ref($close,1),20)",
+          "rank_icir": 0.052,
+          "n_days": 1699,
+          "bull_rank_icir": -0.287,
+          "bear_rank_icir": 1.143,
+          "cross_regime_stable": false,
+          "accepted": false
+        }
+      ],
+      "best_rank_icir": -0.094,
+      "accepted_count": 0,
+      "feedback": {
+        "signal_type": "contrarian",
+        "what_worked": "条件动量RICIR=-0.094接近阈值，熊市期很强(-1.933/-2.143)，说明熊市中追涨的反转效应显著。",
+        "what_failed": "牛市期信号接近零（+0.016/-0.191），跨市场不稳定。在牛市中追涨是有效策略，反转假设不成立。这是结构性不对称，无法通过优化克服。",
+        "market_mechanism": "A股牛市散户追涨带动上涨延续，熊市追涨被套后杀跌，导致信号在不同regime方向相反。纯反转类信号在A股的结构性上限就是熊市期有效+牛市期无效。",
+        "blind_spots": "需要寻找在牛熊市中方向一致的新类型信号。两种可能：(1) 低频基本面代理（如换手率变化，机构资金进出的代理）；(2) 完全不同的价格结构——相对同期指数的超额动量。",
+        "mutation_directions": [
+          "测试换手率动量：Mean($volume/$close,5)/Mean($volume/$close,20)-1 作为换手率变化代理（用成交量/价格≈换手率代理），Alpha158有TURN但用$volume*$close而非$volume/$close",
+          "测试相对强弱动量：($close/Ref($close,20))/(Mean($close,20)/Ref(Mean($close,20),20)) — 个股20日动量相对市场平均20日动量，类似超额动量因子"
+        ],
+        "crossover_potential": "换手率动量与振幅信号：高换手+高振幅代表机构主动博弈的高风险状态"
+      },
+      "parent_ids": [],
+      "created_at": "2026-06-04T05:42:13.626763+00:00"
+    },
+    "traj_20260604T161500Z": {
+      "trajectory_id": "traj_20260604T161500Z",
+      "iteration": 10,
+      "phase": "original",
+      "hypothesis": "换手率动量：$volume/$close作为换手率代理，去除价格水平效应后的成交活跃度变化",
+      "expressions": [
+        "Mean($volume/($close+0.001),5)/Mean($volume/($close+0.001),20)-1",
+        "Slope($volume/($close+0.001),20)/Mean($volume/($close+0.001),20)",
+        "Corr($volume/($close+0.001),$close,10)"
+      ],
+      "ic_results": [
+        {
+          "expression": "Mean($volume/($close+0.001),5)/Mean($volume/($close+0.001),20)-1",
+          "rank_icir": 0.05,
+          "n_days": 1699,
+          "cross_regime_stable": false,
+          "accepted": false
+        },
+        {
+          "expression": "Slope($volume/($close+0.001),20)/Mean($volume/($close+0.001),20)",
+          "rank_icir": 0.011,
+          "n_days": 1699,
+          "cross_regime_stable": false,
+          "accepted": false
+        },
+        {
+          "expression": "Corr($volume/($close+0.001),$close,10)",
+          "rank_icir": -0.176,
+          "n_days": 1699,
+          "bull_rank_icir": -5.19,
+          "bear_rank_icir": -0.843,
+          "cross_regime_stable": true,
+          "accepted": false,
+          "note": "Layer4拒绝：实质等价于Alpha158 CORR10（相关系数对尺度变换不变）"
+        }
+      ],
+      "best_rank_icir": -0.176,
+      "accepted_count": 0,
+      "feedback": {
+        "signal_type": "contrarian",
+        "what_worked": "Corr($volume/$close,$close,10) RICIR=-0.176，但因为相关系数对$volume的单调变换不变，等价于Alpha158的CORR10，Layer4拒绝。",
+        "what_failed": "换手率代理（$volume/$close）与量价相关系数无法产生真正新信号。$volume/($close+ε)的单调变换不改变相关系数的值。",
+        "market_mechanism": "深层认识：Qlib DSL中，涉及Corr算子的因子，任何对单个参数的单调变换均不改变相关系数，无法绕过Alpha158 CORR族的覆盖。需要完全放弃相关系数维度。",
+        "blind_spots": "还未探索的完全独立维度：(1) 成交量的Herfindahl指数（集中度）——Max($volume,5)/Sum($volume,5)，衡量成交量是否集中在某几天；(2) 价格的分位数排名——$close在过去N日价格分布中的位置。",
+        "mutation_directions": [
+          "成交量集中度：Max($volume,5)/Sum($volume,5) — 若成交量集中在某一天（大量放出），预测反转更强；Alpha158无此极值占比形式",
+          "价格分位数：($close-Min($close,20))/(Max($close,20)-Min($close,20)+0.001) — 近20日价格区间内的相对位置，量化版本的技术分析支撑压力位"
+        ],
+        "crossover_potential": "成交量集中度与振幅信号组合：成交量集中（大量单日）且振幅高，是典型的机构出货信号"
+      },
+      "parent_ids": [],
+      "created_at": "2026-06-04T06:02:44.303424+00:00"
+    },
+    "traj_20260604T170000Z": {
+      "trajectory_id": "traj_20260604T170000Z",
+      "iteration": 11,
+      "phase": "original",
+      "hypothesis": "隔夜跳空与K线实体：开盘相对前收的跳空幅度，以及日内实体占振幅比例",
+      "expressions": [
+        "$open/Ref($close,1)-1",
+        "Mean($open/Ref($close,1)-1,10)",
+        "($close-$open)/($high-$low+0.001)"
+      ],
+      "ic_results": [
+        {
+          "expression": "$open/Ref($close,1)-1",
+          "rank_icir": 0.024,
+          "n_days": 1699,
+          "bull_rank_icir": -1.613,
+          "bear_rank_icir": 2.387,
+          "cross_regime_stable": false,
+          "accepted": false
+        },
+        {
+          "expression": "Mean($open/Ref($close,1)-1,10)",
+          "rank_icir": 0.024,
+          "n_days": 1699,
+          "bull_rank_icir": -0.554,
+          "bear_rank_icir": 0.749,
+          "cross_regime_stable": false,
+          "accepted": false
+        },
+        {
+          "expression": "($close-$open)/($high-$low+0.001)",
+          "rank_icir": -0.006,
+          "n_days": 1699,
+          "cross_regime_stable": false,
+          "accepted": false
+        }
+      ],
+      "best_rank_icir": 0.024,
+      "accepted_count": 0,
+      "feedback": {
+        "signal_type": "contrarian",
+        "what_worked": "无",
+        "what_failed": "隔夜跳空牛熊方向相反，K线实体极弱。Alpha158包含KUP/KLOW（相对$open的影线），跳空相关信号均无效。",
+        "market_mechanism": "隔夜跳空在A股牛熊含义相反（牛市跳高=超买，熊市跳低=恐慌后反弹），无法稳定。",
+        "blind_spots": "成交量的极值统计：Max($volume,N)/Mean($volume,N)——峰值代理，捕捉异常放量。Alpha158无此形式。",
+        "mutation_directions": [
+          "Max($volume,20)/Mean($volume,20)——成交量峰值/均值比，异常放量指标",
+          "Wma($volume,10)/Mean($volume,10)-1——成交量加权均线相对简单均线的偏离，量的趋势动量"
+        ],
+        "crossover_potential": "成交量峰值与振幅信号组合"
+      },
+      "parent_ids": [],
+      "created_at": "2026-06-04T06:09:14.893375+00:00"
+    },
+    "traj_20260604T171500Z": {
+      "trajectory_id": "traj_20260604T171500Z",
+      "iteration": 12,
+      "phase": "original",
+      "hypothesis": "成交量峰值比与加权均线：异常放量事件代理，Alpha158无Max(volume)/Mean(volume)形式",
+      "expressions": [
+        "Max($volume,20)/Mean($volume,20)",
+        "Max($volume,10)/Mean($volume,10)",
+        "Wma($volume,10)/Mean($volume,10)-1"
+      ],
+      "ic_results": [
+        {
+          "expression": "Max($volume,20)/Mean($volume,20)",
+          "rank_icir": -0.116,
+          "n_days": 1699,
+          "bull_rank_icir": -3.267,
+          "bear_rank_icir": -0.594,
+          "cross_regime_stable": true,
+          "accepted": false,
+          "note": "IC通过五层，回测ΔSharpe=0"
+        },
+        {
+          "expression": "Max($volume,10)/Mean($volume,10)",
+          "rank_icir": -0.045,
+          "n_days": 1699,
+          "cross_regime_stable": false,
+          "accepted": false
+        },
+        {
+          "expression": "Wma($volume,10)/Mean($volume,10)-1",
+          "rank_icir": 0.0,
+          "n_days": 0,
+          "accepted": false,
+          "note": "ERROR"
+        }
+      ],
+      "best_rank_icir": -0.116,
+      "accepted_count": 0,
+      "feedback": {
+        "signal_type": "volatility",
+        "what_worked": "Max(volume,20)/Mean(volume,20) RICIR=-0.116五层通过，但回测ΔSharpe=0——LightGBM通过Alpha158的QTLU/QTLD分位数系列隐式覆盖了成交量峰值信息。",
+        "what_failed": "10日版本只有-0.045不稳定。WMA计算错误。",
+        "market_mechanism": "成交量峰值比在截面IC有效，但在combined模式下被Alpha158的量统计量覆盖，无增量。这是系统性问题：Alpha158的量特征族（QTLU/QTLD/ROC/MA等）已覆盖了所有常规量的统计变换。",
+        "blind_spots": "Alpha158量特征均是单一序列统计量。未被覆盖的可能是：成交量与振幅的**联合分布**特征，如量大且振幅小的异常（机构控盘信号）；或成交量的斜率趋势Slope($volume,N)。",
+        "mutation_directions": [
+          "Slope($volume,20)/Mean($volume,20)——成交量趋势斜率，Alpha158的WMAS/BETA用$close，量的斜率未覆盖",
+          "量小振幅小组合：(1-Mean(($high-$low)/Ref($close,1),10))*(1-Mean($volume,5)/Mean($volume,20))——低振幅低量能，寻找机构蓄势信号"
+        ],
+        "crossover_potential": "成交量斜率与价格斜率的背离信号"
+      },
+      "parent_ids": [],
+      "created_at": "2026-06-04T06:18:42.106604+00:00"
+    },
+    "traj_20260604T173000Z": {
+      "trajectory_id": "traj_20260604T173000Z",
+      "iteration": 13,
+      "phase": "original",
+      "hypothesis": "成交量斜率：量的线性趋势，Alpha158 BETA/SLOPE用$close，量斜率是未覆盖维度",
+      "expressions": [
+        "Slope($volume,20)/Mean($volume,20)",
+        "Slope($volume,10)/Mean($volume,10)",
+        "Slope($vwap,20)/Mean($vwap,20)"
+      ],
+      "ic_results": [
+        {
+          "expression": "Slope($volume,20)/Mean($volume,20)",
+          "rank_icir": -0.01,
+          "n_days": 1699,
+          "bull_rank_icir": -4.627,
+          "bear_rank_icir": 0.786,
+          "cross_regime_stable": false,
+          "accepted": false
+        },
+        {
+          "expression": "Slope($volume,10)/Mean($volume,10)",
+          "rank_icir": 0.03,
+          "n_days": 1699,
+          "cross_regime_stable": false,
+          "accepted": false
+        },
+        {
+          "expression": "Slope($vwap,20)/Mean($vwap,20)",
+          "rank_icir": -0.059,
+          "n_days": 1699,
+          "bull_rank_icir": -1.529,
+          "bear_rank_icir": -2.361,
+          "cross_regime_stable": true,
+          "accepted": false
+        }
+      ],
+      "best_rank_icir": -0.059,
+      "accepted_count": 0,
+      "feedback": {
+        "signal_type": "contrarian",
+        "what_worked": "VWAP斜率-0.059跨市场稳定，量斜率不稳定",
+        "what_failed": "成交量斜率牛熊方向相反（牛市量趋势增 vs 熊市量趋势减）",
+        "market_mechanism": "量斜率在牛熊市含义不同：牛市放量上涨正常，熊市放量下跌危险，导致信号方向相反",
+        "blind_spots": "长周期因子（>60日回望）Alpha158完全未覆盖。测试 Ref($close,1)/Mean($close,120)-1（120日均线偏离）或更长窗口。但之前120日均线偏离只有-0.049。需要寻找只在长周期有效的新信号。",
+        "mutation_directions": [
+          "测试长周期成交量比：Mean($volume,60)/Mean($volume,120)-1——60日量能相对120日量能的变化，捕捉量能的中长期趋势（Alpha158量窗口最长20日）",
+          "测试价格相对52周高点距离：$close/Max($high,252)-1——52周高点距离是长周期动量/反转代理（Alpha158最长60日）"
+        ],
+        "crossover_potential": "长周期量比与振幅信号组合"
+      },
+      "parent_ids": [],
+      "created_at": "2026-06-04T06:23:30.442651+00:00"
+    },
+    "traj_20260604T174500Z": {
+      "trajectory_id": "traj_20260604T174500Z",
+      "iteration": 14,
+      "phase": "original",
+      "hypothesis": "长周期因子：Alpha158最长60日，测试60-252日窗口的量能趋势和价格区间位置",
+      "expressions": [
+        "Mean($volume,60)/Mean($volume,120)-1",
+        "$close/Max($high,252)-1",
+        "Std($close,60)/Mean($close,60)"
+      ],
+      "ic_results": [
+        {
+          "expression": "Mean($volume,60)/Mean($volume,120)-1",
+          "rank_icir": -0.11,
+          "n_days": 1699,
+          "bull_rank_icir": -1.307,
+          "bear_rank_icir": -1.387,
+          "cross_regime_stable": true,
+          "accepted": false,
+          "backtest": {
+            "base_sharpe": 1.226,
+            "comb_sharpe": 1.226,
+            "base_ann": 0.1688,
+            "comb_ann": 0.1688,
+            "base_mdd": -0.0486,
+            "comb_mdd": -0.0486
+          },
+          "note": "IC五层通过，回测ΔSharpe=0.000"
+        },
+        {
+          "expression": "$close/Max($high,252)-1",
+          "rank_icir": 0.064,
+          "n_days": 1699,
+          "bull_rank_icir": 15.749,
+          "bear_rank_icir": 0.992,
+          "cross_regime_stable": false,
+          "accepted": false
+        },
+        {
+          "expression": "Std($close,60)/Mean($close,60)",
+          "rank_icir": -0.05,
+          "n_days": 1699,
+          "cross_regime_stable": false,
+          "accepted": false
+        }
+      ],
+      "best_rank_icir": -0.11,
+      "accepted_count": 0,
+      "feedback": {
+        "signal_type": "contrarian",
+        "what_worked": "Mean($volume,60)/Mean($volume,120)-1 RICIR=-0.110，牛熊均稳定（-1.307/-1.387），是Alpha158未覆盖的长周期量能比，五层通过。但回测ΔSharpe=0——LightGBM通过短周期量能特征的递推组合隐式覆盖了长周期信号。",
+        "what_failed": "52周高点距离IC弱且牛市极端（15.749），不稳定。60日CV不稳定。",
+        "market_mechanism": "LightGBM树模型通过多步分裂可以隐式学习任意时间尺度的统计量，包括长周期比值。这是树模型的本质特性，任何基于现有价量数据的统计量组合都无法提供增量。",
+        "blind_spots": "系统性认识：在Alpha158+LightGBM框架下，增量因子必须来自Alpha158的**非价量维度**，或者需要基本面数据。目前的纯价量因子空间已被系统性覆盖。可以尝试：A股特有结构——涨跌停触发频率（这是A股特有的离散事件，不能用连续统计量近似）。",
+        "mutation_directions": [
+          "涨跌停触发代理：Sum(Greater($close/Ref($close,1)-1,0.095),20)——近20日触发涨停（涨幅接近10%）的天数，捕捉A股特有的涨停结构",
+          "测试开盘竞价跳空的连续性：Sum(Greater($open/Ref($close,1)-1,0.02),10)——近10日跳高开盘次数，捕捉隔夜信息持续性"
+        ],
+        "crossover_potential": "涨停频率与量比结合：经常涨停但量能减少的股票可能是主力控盘后出货信号"
+      },
+      "parent_ids": [],
+      "created_at": "2026-06-04T06:33:15.836145+00:00"
     }
   }
 }
