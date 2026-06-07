@@ -276,14 +276,22 @@ def write_qlib_data(
 
     # ── Step 2: Rebuild qlib_dir from scratch ─────────────────────────────
     # If Qlib binary already exists (e.g. parallel processes share the same dir),
-    # skip the full rmtree rebuild to avoid race conditions.  Just return the
-    # existing calendar so callers can proceed without rewriting all binary files.
-    _cal_file = qlib_dir / "calendars" / "day.txt"
+    # skip the full rmtree rebuild to avoid race conditions — UNLESS the incoming
+    # data is newer than what the binary was built from (incremental update needed).
+    # We track the last REAL data date in a marker file to distinguish it from the
+    # 10 synthetic future-weekday padding entries that extend the calendar.
+    _cal_file    = qlib_dir / "calendars" / "day.txt"
+    _marker_file = qlib_dir / ".last_data_date"   # written on each full build
     if qlib_dir.exists() and _cal_file.exists():
         _existing_cal = [l.strip() for l in _cal_file.read_text().splitlines() if l.strip()]
-        _existing_syms = [d.name.upper() for d in (qlib_dir / "features").iterdir()
-                          if d.is_dir()] if (qlib_dir / "features").exists() else []
-        return _existing_cal, _existing_syms
+        _last_real_date = max(all_dates) if all_dates else ""
+        _built_date = _marker_file.read_text().strip() if _marker_file.exists() else ""
+        if _last_real_date <= _built_date:
+            # Binary is up-to-date: no new data → reuse existing binary
+            _existing_syms = [d.name.upper() for d in (qlib_dir / "features").iterdir()
+                              if d.is_dir()] if (qlib_dir / "features").exists() else []
+            return _existing_cal, _existing_syms
+        # New data available → fall through to full rebuild
     if qlib_dir.exists():
         shutil.rmtree(qlib_dir)
     qlib_dir.mkdir(parents=True, exist_ok=True)
@@ -322,6 +330,11 @@ def write_qlib_data(
     (inst_dir / "all.txt").write_text("\n".join(inst_lines) + "\n")
     stock_lines = [line for line in inst_lines if "SH000300" not in line]
     (inst_dir / "custom.txt").write_text("\n".join(stock_lines) + "\n")
+
+    # ── Step 7: Write last-real-data-date marker ──────────────────────────
+    # Used by the early-return guard to detect when new data requires a rebuild.
+    _last_real = max(all_dates) if all_dates else ""
+    (qlib_dir / ".last_data_date").write_text(_last_real)
 
     return global_calendar, qlib_symbols
 
