@@ -1,12 +1,9 @@
 #!/usr/bin/env python3
-"""Evaluate Qlib DSL factor expressions via cross-regime IC metrics.
+"""Evaluate Qlib DSL factor expressions via full-period IC metrics.
 
-接受标准（全部必须满足）：
+接受标准：
   1. 全期 |RankICIR| ≥ 0.1
-  2. 牛市期（2019-21, 2024）|RankICIR| ≥ 0.05
-  3. 熊市期（2018, 2022, 2023）|RankICIR| ≥ 0.05
-  4. 牛熊 IC 方向一致
-  5. 批量回测门槛：IC通过的因子暂存库，积累 ≥ _BATCH_GATE_SIZE 个后
+  2. 批量回测门槛：IC通过的因子暂存库，积累 ≥ _BATCH_GATE_SIZE 个后
      同时对比 combined(Alpha158 + 所有候选) vs Alpha158 基线。
      ΔSharpe > 0 则本批全部入库，否则逐个排查贡献负数的因子。
 
@@ -28,19 +25,17 @@ import json
 import subprocess
 import sys
 import tempfile
-from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent.parent / "backend"))
 
 from app.quant_research.config import RunConfig
 from app.quant_research.data import to_qlib_sym
-from app.quant_research.factor_mining import evaluate_factors, evaluate_factors_cross_regime
+from app.quant_research.factor_mining import evaluate_factors
 from app.quant_research.factor_library import FactorLibrary, make_entry
 
 _RUNS_DIR         = Path(__file__).parent.parent / "runs"
 _FULL_THRESHOLD   = 0.1
-_REGIME_THRESHOLD = 0.05
 _BATCH_GATE_SIZE  = 5       # 积累多少个候选因子后才触发一次批量回测
 _BASELINE_CACHE   = _RUNS_DIR / "current" / "_baseline_cache.json"  # 基线结果缓存
 
@@ -125,7 +120,12 @@ def _run_backtest_job(config_path: str, factor_source: str, custom_exprs: list[s
 
 
 def _run_backtest_parallel(config_path: str, exprs_map: dict[str, list[str]]) -> dict[str, dict]:
-    """并行跑多个回测任务，返回 {label: metrics}。
+    """顺序跑多个回测任务，返回 {label: metrics}。
+
+    NOTE: intentionally sequential (max_workers=1).  Multiple subprocesses
+    writing to the same Qlib binary data directory simultaneously cause race
+    conditions and corrupted files (NaN metrics).  Sequential execution is
+    slower but correct.
 
     exprs_map: {"baseline": [], "combined_5": [expr1,...], ...}
     baseline 键（空列表）自动走缓存，不重新运行。
@@ -141,13 +141,11 @@ def _run_backtest_parallel(config_path: str, exprs_map: dict[str, list[str]]) ->
         suffix = label.replace(" ", "_")
         jobs.append((config_path, fs, exprs, label, suffix))
 
-    with ThreadPoolExecutor(max_workers=len(jobs)) as pool:
-        futures = {pool.submit(_run_backtest_job, *j): j[3] for j in jobs}
-        for fut in as_completed(futures):
-            label, m = fut.result()
-            results[label] = m
-            sharpe = m.get("sharpe_ratio", float("nan"))
-            print(f"  [{label}] 完成  Sharpe={sharpe:+.3f}", flush=True)
+    for job in jobs:
+        label, m = _run_backtest_job(*job)
+        results[label] = m
+        sharpe = m.get("sharpe_ratio", float("nan"))
+        print(f"  [{label}] 完成  Sharpe={sharpe:+.3f}", flush=True)
 
     return results
 
@@ -286,14 +284,13 @@ def _print_comparison(base: dict, comb: dict, base_label: str, comb_label: str) 
 # ── 主入口 ────────────────────────────────────────────────────────────────────
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="因子跨市场环境 IC 评估")
+    parser = argparse.ArgumentParser(description="因子 IC 评估（全期 |RankICIR| ≥ 0.1）")
     parser.add_argument("--config",              required=True)
     parser.add_argument("--factors",             required=True, help="JSON 表达式数组")
     parser.add_argument("--hypothesis",          default="")
     parser.add_argument("--phase",               default="original")
     parser.add_argument("--trajectory-id",       default="")
     parser.add_argument("--out-dir",             default="runs/current")
-    parser.add_argument("--no-regime-filter",    action="store_true")
     parser.add_argument("--no-backtest-gate",    action="store_true",
                         help="跳过回测门槛（IC通过后直接入库）")
     parser.add_argument("--force-backtest-gate", action="store_true",
@@ -315,77 +312,49 @@ def main() -> None:
         print("ERROR: universe_codes 为空 — 请先运行 pipeline", file=sys.stderr)
         sys.exit(1)
 
-    regime_filter = not args.no_regime_filter
-    print(f"\n评估 {len(expressions)} 个表达式（{'跨市场环境' if regime_filter else '全期'} IC）...")
-    print(f"全期: {cfg.train_start} ~ {cfg.valid_end}")
-    print(f"牛市期: 2019-21, 2024  |  熊市期: 2018, 2022, 2023\n")
+    print(f"\n评估 {len(expressions)} 个表达式（全期 IC）...")
+    print(f"评估区间: {cfg.train_start} ~ {cfg.valid_end}\n")
 
-    # ── IC 评估 ───────────────────────────────────────────────────────────────
-    if regime_filter:
-        results = evaluate_factors_cross_regime(
-            expressions=expressions,
-            instruments=instruments,
-            label_expr=cfg.label_expr,
-        )
-    else:
-        raw = evaluate_factors(
-            expressions=expressions,
-            instruments=instruments,
-            train_start=cfg.train_start,
-            valid_end=cfg.valid_end,
-            label_expr=cfg.label_expr,
-        )
-        results = [
-            {**r, "cross_regime_stable": abs(r.get("rank_icir", 0)) >= _FULL_THRESHOLD,
-             "regime_consistency": "", "bull_rank_icir": 0.0, "bear_rank_icir": 0.0}
-            for r in raw
-        ]
+    # ── IC 评估（全期，不分牛熊市制度） ──────────────────────────────────────
+    raw = evaluate_factors(
+        expressions=expressions,
+        instruments=instruments,
+        train_start=cfg.train_start,
+        valid_end=cfg.valid_end,
+        label_expr=cfg.label_expr,
+    )
+    results = raw
 
     # ── 打印结果 ──────────────────────────────────────────────────────────────
-    hdr = f"{'Expression':<46} {'RICIR':>7} {'Bull':>7} {'Bear':>7} {'Days':>5}  Status"
+    hdr = f"{'Expression':<46} {'RICIR':>7} {'RankIC':>8} {'Days':>5}  Status"
     print(hdr)
     print("─" * len(hdr))
 
     ic_passed: list[dict] = []
     for r in results:
-        ricir  = r.get("rank_icir", 0.0)
-        bull   = r.get("bull_rank_icir", 0.0)
-        bear   = r.get("bear_rank_icir", 0.0)
-        days   = r.get("n_days", 0)
-        stable = r.get("cross_regime_stable", False)
-        cons   = r.get("regime_consistency", "")
+        ricir = r.get("rank_icir", 0.0)
+        rank_ic = r.get("rank_ic", 0.0)
+        days  = r.get("n_days", 0)
 
         if r.get("error"):
             status = "ERROR"
-        elif regime_filter:
-            if abs(ricir) >= _FULL_THRESHOLD and stable:
-                status = f"IC_PASS({cons[:3].upper()})"
-                ic_passed.append(r)
-            elif abs(ricir) >= _FULL_THRESHOLD:
-                status = "REGIME_FAIL"
-            else:
-                status = "REJECT"
+        elif abs(ricir) >= _FULL_THRESHOLD:
+            status = "IC_PASS"
+            ic_passed.append(r)
         else:
-            if abs(ricir) >= _FULL_THRESHOLD:
-                status = "IC_PASS"
-                ic_passed.append(r)
-            else:
-                status = "REJECT"
+            status = "REJECT"
 
-        print(f"{r.get('expression','')[:44]:<46} {ricir:>+7.3f} {bull:>+7.3f} "
-              f"{bear:>+7.3f} {days:>5}  {status}")
+        print(f"{r.get('expression','')[:44]:<46} {ricir:>+7.3f} {rank_ic:>+8.4f} "
+              f"{days:>5}  {status}")
 
-    print(f"\nIC 通过: {len(ic_passed)}/{len(results)}"
-          f"（|RankICIR|>={_FULL_THRESHOLD} + 跨市场环境稳定）")
+    print(f"\nIC 通过: {len(ic_passed)}/{len(results)}（|RankICIR|>={_FULL_THRESHOLD}）")
 
     eval_output = {
         "config": args.config,
         "hypothesis": args.hypothesis,
         "phase": args.phase,
         "trajectory_id": args.trajectory_id,
-        "regime_filter": regime_filter,
         "threshold": _FULL_THRESHOLD,
-        "regime_threshold": _REGIME_THRESHOLD,
         "results": results,
         "accepted_count": 0,
     }
@@ -409,19 +378,13 @@ def main() -> None:
             phase=args.phase,
             metrics=r,
             trajectory_id=args.trajectory_id,
-            notes=(f"regime={r.get('regime_consistency','')} "
-                   f"bull={r.get('bull_rank_icir',0):+.3f} "
-                   f"bear={r.get('bear_rank_icir',0):+.3f}"),
+            notes=f"ricir={r.get('rank_icir',0):+.3f}  days={r.get('n_days',0)}",
         )
-        entry.bull_rank_icir      = r.get("bull_rank_icir",      0.0)
-        entry.bear_rank_icir      = r.get("bear_rank_icir",      0.0)
-        entry.cross_regime_stable = r.get("cross_regime_stable", False)
-        entry.regime_consistency  = r.get("regime_consistency",  "")
 
         if library.add(entry):
             newly_added.append(fid)
             print(f"  暂存入库: {r['expression'][:55]}"
-                  f"  [bull={r.get('bull_rank_icir',0):+.3f} bear={r.get('bear_rank_icir',0):+.3f}]")
+                  f"  [RICIR={r.get('rank_icir',0):+.3f}]")
         else:
             print(f"  重复因子，跳过: {r['expression'][:55]}")
 
@@ -461,9 +424,7 @@ def main() -> None:
         best = library.get_best(n=5, metric="rank_icir")
         print(f"\nTop library factors (|RankICIR|):")
         for i, e in enumerate(best, 1):
-            regime_info = (f" [{e.regime_consistency}  bull={e.bull_rank_icir:+.3f} "
-                           f"bear={e.bear_rank_icir:+.3f}]" if e.bull_rank_icir != 0 else "")
-            print(f"  {i}. {e.rank_icir:+.3f}{regime_info}  {e.expression[:50]}")
+            print(f"  {i}. {e.rank_icir:+.3f}  {e.expression[:60]}")
 
 
 if __name__ == "__main__":

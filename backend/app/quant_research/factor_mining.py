@@ -109,10 +109,15 @@ def _compute_ic(
     start_time: str,
     end_time: str,
     label_expr: str,
-    min_cross_section_size: int,  # II-2: renamed from min_valid_days (this is a stock count)
+    min_cross_section_size: int,
     D: Any,
+    return_daily: bool = False,
 ) -> dict[str, Any]:
-    """Compute cross-sectional IC for a single expression."""
+    """Compute cross-sectional IC for a single expression.
+
+    If return_daily=True, includes 'daily_rank_ics' (list[float]) for caller
+    aggregation — used by _ic_for_periods to avoid inflating ICIR.
+    """
     from scipy.stats import spearmanr  # type: ignore[import]
 
     feature_df = D.features(
@@ -124,9 +129,9 @@ def _compute_ic(
     )
     if feature_df is None or feature_df.empty:
         return {"ic": 0.0, "icir": 0.0, "rank_ic": 0.0, "rank_icir": 0.0,
-                "n_days": 0, "error": "empty data"}
+                "n_days": 0, "error": "empty data", "daily_rank_ics": []}
 
-    # II-1: guard column count before rename (invalid expression may return != 2 cols)
+    # II-1: guard column count before rename
     if feature_df.shape[1] != 2:
         raise ValueError(
             f"D.features returned {feature_df.shape[1]} columns, expected 2. "
@@ -158,20 +163,18 @@ def _compute_ic(
         if not np.isnan(rho):
             rank_ics.append(float(rho))
 
-    # CB-3: require minimum date count before computing ICIR to prevent
-    # std=0 (single sample) from producing ICIR in the billions.
     if len(ics) < _MIN_IC_DATES:
         return {"ic": 0.0, "icir": 0.0, "rank_ic": 0.0, "rank_icir": 0.0,
                 "n_days": len(ics),
-                "error": f"too few valid dates ({len(ics)} < {_MIN_IC_DATES})"}
+                "error": f"too few valid dates ({len(ics)} < {_MIN_IC_DATES})",
+                "daily_rank_ics": rank_ics}
 
     ic_mean = float(np.mean(ics))
-    # MI-4: use sample std (ddof=1) — matches standard ICIR formula
     ic_std   = float(np.std(ics,      ddof=1))
     ric_mean = float(np.mean(rank_ics)) if rank_ics else 0.0
     ric_std  = float(np.std(rank_ics, ddof=1)) if len(rank_ics) > 1 else 1.0
 
-    return {
+    result = {
         "ic":        round(ic_mean,  6),
         "icir":      round(ic_mean  / (ic_std  + 1e-10), 4),
         "rank_ic":   round(ric_mean, 6),
@@ -179,6 +182,9 @@ def _compute_ic(
         "n_days":    len(ics),
         "error":     None,
     }
+    if return_daily:
+        result["daily_rank_ics"] = rank_ics
+    return result
 
 
 def evaluate_factors_cross_regime(
@@ -215,34 +221,35 @@ def evaluate_factors_cross_regime(
         pass
 
     def _ic_for_periods(periods: list[tuple[str, str]], expr: str) -> dict[str, Any]:
-        """Aggregate IC over a list of (start, end) sub-periods."""
-        all_ics: list[float] = []
-        all_rank_ics: list[float] = []
+        """Aggregate IC over a list of (start, end) sub-periods.
+
+        Collects actual daily rank-ICs from each sub-period so that ICIR is
+        computed from the full daily distribution, not from replicated period means.
+        """
+        all_daily_rank_ics: list[float] = []
 
         for start, end in periods:
             try:
                 sub = _compute_ic(
                     expr, instruments, start, end,
                     label_expr, min_cross_section_size, D,
+                    return_daily=True,
                 )
                 if sub.get("error") or sub["n_days"] < 10:
                     continue
-                # Weight by number of valid dates in this sub-period
-                w = sub["n_days"]
-                all_ics.extend([sub["rank_ic"]] * w)
-                all_rank_ics.extend([sub["rank_ic"]] * w)
+                all_daily_rank_ics.extend(sub.get("daily_rank_ics", []))
             except Exception:
                 continue
 
-        if len(all_ics) < _MIN_IC_DATES:
-            return {"rank_ic": 0.0, "rank_icir": 0.0, "n_days": len(all_ics)}
+        if len(all_daily_rank_ics) < _MIN_IC_DATES:
+            return {"rank_ic": 0.0, "rank_icir": 0.0, "n_days": len(all_daily_rank_ics)}
 
-        ric_mean = float(np.mean(all_ics))
-        ric_std  = float(np.std(all_ics, ddof=1)) if len(all_ics) > 1 else 1.0
+        ric_mean = float(np.mean(all_daily_rank_ics))
+        ric_std  = float(np.std(all_daily_rank_ics, ddof=1)) if len(all_daily_rank_ics) > 1 else 1.0
         return {
             "rank_ic":    round(ric_mean, 6),
             "rank_icir":  round(ric_mean / (ric_std + 1e-10), 4),
-            "n_days":     len(all_ics),
+            "n_days":     len(all_daily_rank_ics),
         }
 
     results = []

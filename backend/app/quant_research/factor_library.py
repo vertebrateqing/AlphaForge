@@ -1,8 +1,4 @@
-"""Factor library: persistent JSON store for discovered Qlib factor expressions.
-
-Mirrors QuantAlpha's all_factors_library.json structure.
-Stored at runs/factor_library.json (version-controlled via evolution_log.md).
-"""
+"""Factor library: persistent JSON store for discovered Qlib factor expressions."""
 
 from __future__ import annotations
 
@@ -22,34 +18,36 @@ _DEFAULT_LIBRARY_PATH = _REPO_ROOT / "runs" / "factor_library.json"
 
 @dataclass
 class FactorEntry:
-    factor_id:   str          # MD5 of expression
-    expression:  str          # Qlib DSL string
-    hypothesis:  str          # Market hypothesis that generated this factor
-    phase:       str          # original | mutation | crossover
-    trajectory_id: str = ""   # Links back to the evolution trajectory
+    factor_id:    str   # MD5 of expression
+    expression:   str   # Qlib DSL string
+    hypothesis:   str   # Market hypothesis that generated this factor
+    phase:        str   # original | mutation | crossover
+    trajectory_id: str = ""
 
     # IC metrics (full train+valid period)
-    ic:          float = 0.0
-    icir:        float = 0.0
-    rank_ic:     float = 0.0
-    rank_icir:   float = 0.0
-    n_days:      int   = 0
+    rank_ic:   float = 0.0
+    rank_icir: float = 0.0
+    n_days:    int   = 0
 
-    # Cross-regime IC (Direction 1: regime-robust factor selection)
-    bull_rank_ic:    float = 0.0   # IC in bull market periods (2019-21, 2024)
-    bull_rank_icir:  float = 0.0
-    bear_rank_ic:    float = 0.0   # IC in bear market periods (2018, 2022, 2023)
-    bear_rank_icir:  float = 0.0
-    cross_regime_stable: bool = False   # True if |RankICIR| >= 0.05 in both regimes
-    regime_consistency:  str  = ""      # "contrarian" | "momentum" | "unstable"
+    # Cross-regime IC
+    bull_rank_icir:      float = 0.0
+    bear_rank_icir:      float = 0.0
+    cross_regime_stable: bool  = False
+    regime_consistency:  str   = ""   # "contrarian" | "momentum" | "unstable"
 
-    # Full backtest metrics (filled when periodic backtest runs)
-    backtest_sharpe:   float | None = None
-    backtest_ann_ret:  float | None = None
-    backtest_mdd:      float | None = None
+    # Five-layer selection metadata
+    icir_12m:              float = 0.0
+    psi_max:               float = 0.0
+    max_corr_with_library: float = 0.0
+    layers_passed:         list[int] = field(default_factory=list)
 
-    created_at:  str = field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
-    notes:       str = ""
+    # Backtest metrics (filled when periodic backtest runs)
+    backtest_sharpe:  float | None = None
+    backtest_ann_ret: float | None = None
+    backtest_mdd:     float | None = None
+
+    created_at: str = field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
+    notes:      str = ""
 
 
 class FactorLibrary:
@@ -73,41 +71,37 @@ class FactorLibrary:
         return True
 
     def find_by_expression(self, expression: str) -> FactorEntry | None:
-        """Find an existing entry with the same expression string."""
         fid = _factor_id(expression)
         raw = self._data["factors"].get(fid)
         if raw:
-            return FactorEntry(**raw)
+            # Strip fields that no longer exist in the dataclass (forward compat)
+            known = {f.name for f in FactorEntry.__dataclass_fields__.values()}
+            return FactorEntry(**{k: v for k, v in raw.items() if k in known})
         return None
 
-    def export_expressions(
-        self, n: int = 20, metric: str = "rank_icir"
-    ) -> list[str]:
-        """Return top-N factor expressions for use in pipeline config.
-
-        Usage:
-            exprs = library.export_expressions(n=10)
-            config.factor_source = "custom"       # or "combined"
-            config.custom_factor_exprs = exprs
-            metrics = pipeline.run(config)
-        """
+    def export_expressions(self, n: int = 20, metric: str = "rank_icir") -> list[str]:
+        """Return top-N factor expressions sorted by |metric|."""
         return [e.expression for e in self.get_best(n, metric)]
 
     def get_best(self, n: int = 10, metric: str = "rank_icir") -> list[FactorEntry]:
-        """Return top-N factors sorted by metric (descending absolute value)."""
-        entries = [FactorEntry(**v) for v in self._data["factors"].values()]
+        known = {f.name for f in FactorEntry.__dataclass_fields__.values()}
+        entries = [
+            FactorEntry(**{k: v for k, v in d.items() if k in known})
+            for d in self._data["factors"].values()
+        ]
         return sorted(entries, key=lambda e: abs(getattr(e, metric, 0.0)), reverse=True)[:n]
 
     def all(self) -> list[FactorEntry]:
-        return [FactorEntry(**v) for v in self._data["factors"].values()]
+        known = {f.name for f in FactorEntry.__dataclass_fields__.values()}
+        return [
+            FactorEntry(**{k: v for k, v in d.items() if k in known})
+            for d in self._data["factors"].values()
+        ]
 
     def total(self) -> int:
         return len(self._data["factors"])
 
-    def update_backtest(
-        self, expression: str,
-        sharpe: float, ann_ret: float, mdd: float,
-    ) -> None:
+    def update_backtest(self, expression: str, sharpe: float, ann_ret: float, mdd: float) -> None:
         fid = _factor_id(expression)
         if fid in self._data["factors"]:
             self._data["factors"][fid]["backtest_sharpe"]  = sharpe
@@ -122,17 +116,15 @@ class FactorLibrary:
             try:
                 return json.loads(self.path.read_text(encoding="utf-8"))
             except Exception as exc:
-                # MI-2: warn loudly — silent reset would lose all discovered factors
                 logger.warning(
-                    "factor_library.json at %s is corrupted (%s) — starting empty. "
-                    "Back up or inspect the file before continuing.", self.path, exc
+                    "factor_library.json at %s is corrupted (%s) — starting empty.", self.path, exc
                 )
         return {
             "metadata": {
                 "created_at": datetime.now(timezone.utc).isoformat(),
                 "last_updated": datetime.now(timezone.utc).isoformat(),
+                "version": "3.0",
                 "total_factors": 0,
-                "version": "1.0",
             },
             "factors": {},
         }
@@ -146,7 +138,6 @@ class FactorLibrary:
 
 
 def _factor_id(expression: str) -> str:
-    """Stable MD5 hash of an expression string."""
     return hashlib.md5(expression.strip().encode()).hexdigest()
 
 
@@ -157,6 +148,9 @@ def make_entry(
     metrics: dict[str, Any],
     trajectory_id: str = "",
     notes: str = "",
+    layers_passed: list[int] | None = None,
+    psi_max: float = 0.0,
+    max_corr_with_library: float = 0.0,
 ) -> FactorEntry:
     """Convenience constructor used by the skill and eval_factors.py."""
     return FactorEntry(
@@ -165,10 +159,12 @@ def make_entry(
         hypothesis=hypothesis,
         phase=phase,
         trajectory_id=trajectory_id,
-        ic=metrics.get("ic", 0.0),
-        icir=metrics.get("icir", 0.0),
         rank_ic=metrics.get("rank_ic", 0.0),
         rank_icir=metrics.get("rank_icir", 0.0),
         n_days=metrics.get("n_days", 0),
+        icir_12m=metrics.get("icir_12m", 0.0),
+        layers_passed=layers_passed or [1, 2, 3, 4, 5],
+        psi_max=psi_max,
+        max_corr_with_library=max_corr_with_library,
         notes=notes,
     )
