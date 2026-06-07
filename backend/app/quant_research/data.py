@@ -275,12 +275,21 @@ def write_qlib_data(
     n_days = len(global_calendar)
 
     # ── Step 2: Rebuild qlib_dir from scratch ─────────────────────────────
+    # If Qlib binary already exists (e.g. parallel processes share the same dir),
+    # skip the full rmtree rebuild to avoid race conditions.  Just return the
+    # existing calendar so callers can proceed without rewriting all binary files.
+    _cal_file = qlib_dir / "calendars" / "day.txt"
+    if qlib_dir.exists() and _cal_file.exists():
+        _existing_cal = [l.strip() for l in _cal_file.read_text().splitlines() if l.strip()]
+        _existing_syms = [d.name.upper() for d in (qlib_dir / "features").iterdir()
+                          if d.is_dir()] if (qlib_dir / "features").exists() else []
+        return _existing_cal, _existing_syms
     if qlib_dir.exists():
         shutil.rmtree(qlib_dir)
-    qlib_dir.mkdir(parents=True)
+    qlib_dir.mkdir(parents=True, exist_ok=True)
 
     # ── Step 3: Write calendars/day.txt ──────────────────────────────────
-    (qlib_dir / "calendars").mkdir()
+    (qlib_dir / "calendars").mkdir(exist_ok=True)
     (qlib_dir / "calendars" / "day.txt").write_text(
         "\n".join(global_calendar) + "\n"
     )
@@ -309,7 +318,7 @@ def write_qlib_data(
 
     # ── Step 6: Write instruments/all.txt and instruments/custom.txt ──────
     inst_dir = qlib_dir / "instruments"
-    inst_dir.mkdir()
+    inst_dir.mkdir(exist_ok=True)
     (inst_dir / "all.txt").write_text("\n".join(inst_lines) + "\n")
     stock_lines = [line for line in inst_lines if "SH000300" not in line]
     (inst_dir / "custom.txt").write_text("\n".join(stock_lines) + "\n")
@@ -360,3 +369,31 @@ def _write_bin(
         with open(feat_dir / f"{field}.day.bin", "wb") as fh:
             fh.write(struct.pack("<f", float(first)))
             fh.write(struct.pack(f"<{n_days - first}f", *arr[first:]))
+
+
+def get_stock_names(codes: list[str]) -> dict[str, str]:
+    """Return {6-digit-code: stock-name} for the given codes.
+
+    Tries AkShare's stock name API; falls back to empty string on failure.
+    Results are cached in memory for the duration of the process.
+    """
+    import akshare as ak
+
+    # 内存缓存，避免重复拉取
+    if not hasattr(get_stock_names, "_cache"):
+        get_stock_names._cache = {}
+
+    missing = [c for c in codes if c not in get_stock_names._cache]
+    if missing:
+        try:
+            # ak.stock_info_a_code_name() 返回 DataFrame with columns: code, name
+            df = ak.stock_info_a_code_name()
+            df["code"] = df["code"].astype(str).str.zfill(6)
+            mapping = dict(zip(df["code"], df["name"]))
+            get_stock_names._cache.update(mapping)
+        except Exception:
+            # 如果 API 失败，用空字符串填充
+            for c in missing:
+                get_stock_names._cache.setdefault(c, "")
+
+    return {c: get_stock_names._cache.get(c, "") for c in codes}

@@ -22,6 +22,9 @@ def build_report(
     metrics: dict[str, Any],
     output_dir: Path,
     effective_topk: int | None = None,
+    yearly_data: list[dict] | None = None,
+    trade_records: list[dict] | None = None,
+    stock_names: dict[str, str] | None = None,
 ) -> Path:
     """Generate a Markdown report and write it to output_dir/report.md.
 
@@ -33,6 +36,9 @@ def build_report(
         output_dir:     Directory where report.md will be written.
         effective_topk: LE-4 fix — actual topk used in backtest after P1 position cap
                         may increase config.topk.  Defaults to config.topk if None.
+        yearly_data:    Optional list of yearly performance dicts from _compute_yearly_metrics.
+        trade_records:  Optional list of trade dicts from _reconstruct_trades.
+        stock_names:    Optional dict mapping Qlib symbol (SH/SZ prefix) to stock name.
 
     Returns:
         Path to the written report.md file.
@@ -99,6 +105,25 @@ def build_report(
         f"| 绝对盈亏 | {cum_val - config.account:+,.0f} 元 |",
         f"| 总收益率 | {(cum_val / config.account - 1):+.2%} |",
         "",
+    ]
+
+    # ── Yearly summary ────────────────────────────────────────────────────
+    if yearly_data:
+        md_lines += [
+            "## 年度收益汇总",
+            "",
+            "| 年份 | 策略收益 | 基准收益 | 超额收益 | 最大回撤 | 夏普比率 | 年末资产(元) |",
+            "|------|---------|---------|---------|---------|---------|------------|",
+        ]
+        for y in yearly_data:
+            md_lines.append(
+                f"| {y['year']} | {y['ret']:+.2%} | {y['bench']:+.2%} | "
+                f"{y['excess']:+.2%} | {y['mdd']:.2%} | {y['sharpe']:.3f} | "
+                f"{y['value_end']:,.0f} |"
+            )
+        md_lines.append("")
+
+    md_lines += [
         "## 月度收益明细",
         "",
         "| 月份 | 策略收益 | 基准收益 | 超额 | 月内MDD | 月末净值 | 月末资产(元) |",
@@ -124,18 +149,25 @@ def build_report(
         "",
     ]
 
+    _snames = stock_names or {}
+
     for mh in monthly_holdings:
         md_lines.append(f"### {mh['month']}（选股日：{mh['date']}）")
         md_lines.append("")
         if mh["added"]:
-            md_lines.append(f"**▲ 新增**: {', '.join(mh['added'])}")
+            added_fmt = [f"{s}({_snames.get(s, '')})" if _snames.get(s) else s
+                         for s in mh["added"]]
+            md_lines.append(f"**▲ 新增**: {', '.join(added_fmt)}")
         if mh["removed"]:
-            md_lines.append(f"**▼ 移除**: {', '.join(mh['removed'])}")
+            removed_fmt = [f"{s}({_snames.get(s, '')})" if _snames.get(s) else s
+                           for s in mh["removed"]]
+            md_lines.append(f"**▼ 移除**: {', '.join(removed_fmt)}")
         md_lines.append("")
-        md_lines.append("| 股票代码 | 模型评分 |")
-        md_lines.append("|---------|---------|")
+        md_lines.append("| 股票代码 | 股票名称 | 模型评分 |")
+        md_lines.append("|---------|---------|---------|")
         for sym, sc in zip(mh["holdings"], mh["scores"]):
-            md_lines.append(f"| {sym} | {sc:+.4f} |")
+            name = _snames.get(sym, "")
+            md_lines.append(f"| {sym} | {name} | {sc:+.4f} |")
         md_lines.append("")
 
     # Key-date Top-15 snapshots
@@ -159,6 +191,34 @@ def build_report(
             for rank, (sym, sc) in enumerate(snap.items(), 1):
                 in_port = "持仓" if sym in final_portfolio else ""
                 md_lines.append(f"| #{rank} | {sym} | {sc:+.4f} | {in_port} |")
+            md_lines.append("")
+
+    # ── Per-year top-50 transactions ──────────────────────────────────────
+    if trade_records:
+        md_lines += ["## 交易记录（各年前50笔）", ""]
+
+        # Group trades by year
+        from collections import defaultdict
+        trades_by_year: dict[str, list[dict]] = defaultdict(list)
+        for t in trade_records:
+            year = t["date"][:4]
+            trades_by_year[year].append(t)
+
+        for year in sorted(trades_by_year.keys()):
+            year_trades = trades_by_year[year]
+            top50 = year_trades[:50]
+            md_lines += [
+                f"### {year} 年（共 {len(year_trades)} 笔交易，展示前50笔）",
+                "",
+                "| 交易日 | 股票代码 | 股票名称 | 方向 | 价格(元) | 股数 | 手续费(元) | 剩余现金(元) | 持仓数 |",
+                "|--------|---------|---------|------|---------|------|----------|------------|------|",
+            ]
+            for t in top50:
+                md_lines.append(
+                    f"| {t['date']} | {t['stock_code']} | {t['stock_name']} | "
+                    f"{t['action']} | {t['price']:,.3f} | {t['shares']:,} | "
+                    f"{t['commission']:,.2f} | {t['cash']:,.2f} | {t['n_holdings']} |"
+                )
             md_lines.append("")
 
     report_path.write_text("\n".join(md_lines), encoding="utf-8")
