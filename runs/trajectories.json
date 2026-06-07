@@ -1,10 +1,643 @@
 {
   "metadata": {
     "version": "2.0",
-    "total": 0,
-    "best_trajectory_id": null,
-    "best_rank_icir": 0.0,
-    "created_at": "2026-06-04T06:45:40.739328+00:00"
+    "total": 8,
+    "best_trajectory_id": "traj_20260606T121000Z",
+    "best_rank_icir": 0.158,
+    "created_at": "2026-06-05T16:41:57.553599+00:00"
   },
-  "trajectories": {}
+  "trajectories": {
+    "traj_20260606T064000Z": {
+      "trajectory_id": "traj_20260606T064000Z",
+      "iteration": 1,
+      "phase": "original",
+      "hypothesis": "12月动量（250d-22d）与52周高点距离：22日标签对齐",
+      "expressions": [
+        "$close/Ref($close,250)-1-($close/Ref($close,22)-1)",
+        "$close/Max($close,250)-1"
+      ],
+      "ic_results": [
+        {
+          "ic": 0.023802,
+          "icir": 0.1094,
+          "rank_ic": 0.035681,
+          "rank_icir": 0.1525,
+          "n_days": 1699,
+          "error": null,
+          "expression": "$close/Ref($close,250)-1-($close/Ref($close,22)-1)",
+          "bull_rank_ic": 0.054267,
+          "bull_rank_icir": 0.2149,
+          "bull_n_days": 972,
+          "bear_rank_ic": 0.010831,
+          "bear_rank_icir": 0.0531,
+          "bear_n_days": 727,
+          "cross_regime_stable": true,
+          "regime_consistency": "momentum"
+        },
+        {
+          "ic": 0.00233,
+          "icir": 0.012,
+          "rank_ic": 0.009279,
+          "rank_icir": 0.0413,
+          "n_days": 1699,
+          "error": null,
+          "expression": "$close/Max($close,250)-1",
+          "bull_rank_ic": 0.009737,
+          "bull_rank_icir": 0.0451,
+          "bull_n_days": 972,
+          "bear_rank_ic": 0.008666,
+          "bear_rank_icir": 0.0367,
+          "bear_n_days": 727,
+          "cross_regime_stable": false,
+          "regime_consistency": "unstable"
+        }
+      ],
+      "best_rank_icir": 0.152,
+      "accepted_count": 1,
+      "feedback": {
+        "signal_type": "momentum",
+        "what_worked": "250d-22d RICIR=+0.152！22日标签下Bull=+0.215、Bear=+0.053，两段均过0.05。22日视野与信号衰减周期完美对齐，比10日标签RICIR+36%",
+        "what_failed": "52周高点RICIR=+0.041仍太弱",
+        "market_mechanism": "12月动量减1月反转=中长期基本面驱动的趋势，扣除短期噪声后预测下月正收益",
+        "blind_spots": "应测试不同中期窗口（6月动量、9月动量）以优化信号强度；价格Sharpe可能捕捉基本面驱动的稳定趋势",
+        "mutation_directions": [
+          "变异中期窗口：$close/Ref($close,130)-1-($close/Ref($close,22)-1)，6月动量对齐22日标签",
+          "价格Sharpe：Mean(return,60)/Std(return,60)，品质动量，与EP/BP正交"
+        ],
+        "crossover_potential": "250d-22d是目前唯一入库信号"
+      },
+      "parent_ids": [],
+      "created_at": "2026-06-06T03:05:32.354631+00:00"
+    },
+    "traj_20260606T110500Z": {
+      "trajectory_id": "traj_20260606T110500Z",
+      "iteration": 2,
+      "phase": "mutation",
+      "hypothesis": "中期动量变异（6月/9月）+ 价格Sharpe",
+      "expressions": [
+        "$close/Ref($close,130)-1-($close/Ref($close,22)-1)",
+        "Mean($close/Ref($close,1)-1,60)/(Std($close/Ref($close,1)-1,60)+0.0001)",
+        "$close/Ref($close,190)-1-($close/Ref($close,22)-1)"
+      ],
+      "ic_results": [
+        {
+          "ic": 0.008854,
+          "icir": 0.0439,
+          "rank_ic": 0.020457,
+          "rank_icir": 0.0943,
+          "n_days": 1699,
+          "error": null,
+          "expression": "$close/Ref($close,130)-1-($close/Ref($close,22)-1)",
+          "bull_rank_ic": 0.034148,
+          "bull_rank_icir": 0.1519,
+          "bull_n_days": 972,
+          "bear_rank_ic": 0.002153,
+          "bear_rank_icir": 0.0105,
+          "bear_n_days": 727,
+          "cross_regime_stable": false,
+          "regime_consistency": "unstable"
+        },
+        {
+          "ic": 0.026728,
+          "icir": 0.1311,
+          "rank_ic": -0.011625,
+          "rank_icir": -0.0602,
+          "n_days": 1699,
+          "error": null,
+          "expression": "Mean($close/Ref($close,1)-1,60)/(Std($close/Ref($close,1)-1,60)+0.0001)",
+          "bull_rank_ic": 0.003758,
+          "bull_rank_icir": 0.0187,
+          "bull_n_days": 972,
+          "bear_rank_ic": -0.032193,
+          "bear_rank_icir": -0.1791,
+          "bear_n_days": 727,
+          "cross_regime_stable": false,
+          "regime_consistency": "unstable"
+        },
+        {
+          "ic": 0.014344,
+          "icir": 0.0685,
+          "rank_ic": 0.017915,
+          "rank_icir": 0.0798,
+          "n_days": 1699,
+          "error": null,
+          "expression": "$close/Ref($close,190)-1-($close/Ref($close,22)-1)",
+          "bull_rank_ic": 0.026798,
+          "bull_rank_icir": 0.1082,
+          "bull_n_days": 972,
+          "bear_rank_ic": 0.006037,
+          "bear_rank_icir": 0.032,
+          "bear_n_days": 727,
+          "cross_regime_stable": false,
+          "regime_consistency": "unstable"
+        }
+      ],
+      "best_rank_icir": 0.094,
+      "accepted_count": 0,
+      "feedback": {
+        "signal_type": "momentum",
+        "what_worked": "6月(0.094)和9月(0.080)方向一致但Bear IC弱；12月是最优窗口",
+        "what_failed": "中期窗口Bear IC<0.05，22日skip版本无法强化",
+        "market_mechanism": "12月动量有完整年度周期支撑，中期窗口含更多制度噪声",
+        "blind_spots": "测试纯12月收益（无skip）和形成期收益（22-272天前）以隔离skip效果",
+        "mutation_directions": [
+          "纯12月：$close/Ref($close,250)-1，无skip，对比是否skip必要",
+          "形成期：Ref($close,22)/Ref($close,272)-1，22到272天前的纯涨幅"
+        ],
+        "crossover_potential": "250d-22d（+0.152）是基准，变体测试信号边界"
+      },
+      "parent_ids": [
+        "traj_20260606T064000Z"
+      ],
+      "created_at": "2026-06-06T03:07:51.374852+00:00"
+    },
+    "traj_20260606T112000Z": {
+      "trajectory_id": "traj_20260606T112000Z",
+      "iteration": 3,
+      "phase": "mutation",
+      "hypothesis": "纯12月/形成期/18月动量：隔离skip效果",
+      "expressions": [
+        "$close/Ref($close,250)-1",
+        "Ref($close,22)/Ref($close,272)-1",
+        "$close/Ref($close,375)-1-($close/Ref($close,22)-1)"
+      ],
+      "ic_results": [
+        {
+          "ic": 0.017604,
+          "icir": 0.0803,
+          "rank_ic": 0.022452,
+          "rank_icir": 0.094,
+          "n_days": 1699,
+          "error": null,
+          "expression": "$close/Ref($close,250)-1",
+          "bull_rank_ic": 0.043832,
+          "bull_rank_icir": 0.1711,
+          "bull_n_days": 972,
+          "bear_rank_ic": -0.006133,
+          "bear_rank_icir": -0.0292,
+          "bear_n_days": 727,
+          "cross_regime_stable": false,
+          "regime_consistency": "unstable"
+        },
+        {
+          "ic": 0.021642,
+          "icir": 0.1,
+          "rank_ic": 0.031935,
+          "rank_icir": 0.1342,
+          "n_days": 1699,
+          "error": null,
+          "expression": "Ref($close,22)/Ref($close,272)-1",
+          "bull_rank_ic": 0.048191,
+          "bull_rank_icir": 0.1864,
+          "bull_n_days": 972,
+          "bear_rank_ic": 0.0102,
+          "bear_rank_icir": 0.0496,
+          "bear_n_days": 727,
+          "cross_regime_stable": false,
+          "regime_consistency": "unstable"
+        },
+        {
+          "ic": 0.020408,
+          "icir": 0.0967,
+          "rank_ic": 0.028568,
+          "rank_icir": 0.1192,
+          "n_days": 1699,
+          "error": null,
+          "expression": "$close/Ref($close,375)-1-($close/Ref($close,22)-1)",
+          "bull_rank_ic": 0.055239,
+          "bull_rank_icir": 0.2092,
+          "bull_n_days": 972,
+          "bear_rank_ic": -0.007091,
+          "bear_rank_icir": -0.036,
+          "bear_n_days": 727,
+          "cross_regime_stable": false,
+          "regime_consistency": "unstable"
+        }
+      ],
+      "best_rank_icir": 0.134,
+      "accepted_count": 0,
+      "feedback": {
+        "signal_type": "momentum",
+        "what_worked": "形成期Ref22/Ref272 RICIR=+0.134！Bear=+0.050几乎过线（仅差浮点精度）；skip期删除最近22天数据至关重要",
+        "what_failed": "纯12月Bear=-0.029（反转），说明最近1个月必须排除；18月动量Bear也变负",
+        "market_mechanism": "仅观测22-272天前的涨幅，避免当前价格的短期反转噪声干扰，信号更纯净",
+        "blind_spots": "Ref22/Ref272稍微延长回看：Ref(22)/Ref(275)或Ref(22)/Ref(280)可能使Bear IC微超0.05",
+        "mutation_directions": [
+          "微调形成期：Ref($close,22)/Ref($close,275)-1，延长5个交易日，可能推Bear IC过0.05",
+          "Ref($close,22)/Ref($close,280)-1，继续尝试"
+        ],
+        "crossover_potential": "Ref22/Ref272与250d-22d极度相关，先确认形成期的最优参数"
+      },
+      "parent_ids": [
+        "traj_20260606T064000Z"
+      ],
+      "created_at": "2026-06-06T03:09:42.739948+00:00"
+    },
+    "traj_20260606T113000Z": {
+      "trajectory_id": "traj_20260606T113000Z",
+      "iteration": 4,
+      "phase": "mutation",
+      "hypothesis": "形成期微调（275/280天）+ 趋势一致性",
+      "expressions": [
+        "Ref($close,22)/Ref($close,275)-1",
+        "Ref($close,22)/Ref($close,280)-1",
+        "Mean(Sign($close/Ref($close,1)-1),60)"
+      ],
+      "ic_results": [
+        {
+          "ic": 0.020588,
+          "icir": 0.0954,
+          "rank_ic": 0.030891,
+          "rank_icir": 0.13,
+          "n_days": 1699,
+          "error": null,
+          "expression": "Ref($close,22)/Ref($close,275)-1",
+          "bull_rank_ic": 0.047269,
+          "bull_rank_icir": 0.1828,
+          "bull_n_days": 972,
+          "bear_rank_ic": 0.008993,
+          "bear_rank_icir": 0.044,
+          "bear_n_days": 727,
+          "cross_regime_stable": false,
+          "regime_consistency": "unstable"
+        },
+        {
+          "ic": 0.018833,
+          "icir": 0.0873,
+          "rank_ic": 0.030152,
+          "rank_icir": 0.1266,
+          "n_days": 1699,
+          "error": null,
+          "expression": "Ref($close,22)/Ref($close,280)-1",
+          "bull_rank_ic": 0.04689,
+          "bull_rank_icir": 0.1801,
+          "bull_n_days": 972,
+          "bear_rank_ic": 0.007775,
+          "bear_rank_icir": 0.0383,
+          "bear_n_days": 727,
+          "cross_regime_stable": false,
+          "regime_consistency": "unstable"
+        },
+        {
+          "ic": 0.020777,
+          "icir": 0.1209,
+          "rank_ic": -0.000188,
+          "rank_icir": -0.0011,
+          "n_days": 1699,
+          "error": null,
+          "expression": "Mean(Sign($close/Ref($close,1)-1),60)",
+          "bull_rank_ic": 0.009355,
+          "bull_rank_icir": 0.0499,
+          "bull_n_days": 972,
+          "bear_rank_ic": -0.012947,
+          "bear_rank_icir": -0.0837,
+          "bear_n_days": 727,
+          "cross_regime_stable": false,
+          "regime_consistency": "unstable"
+        }
+      ],
+      "best_rank_icir": 0.13,
+      "accepted_count": 0,
+      "feedback": {
+        "signal_type": "momentum",
+        "what_worked": "Ref22/Ref275 RICIR=+0.130但Bear=+0.044<0.05",
+        "what_failed": "延长形成期使Bear IC变弱（+0.050→+0.044→+0.038），趋势一致性方向不稳",
+        "market_mechanism": "272天恰好是最优窗口，超出后噪声增加；形成期变异空间已耗尽",
+        "blind_spots": "Alpha158最长60日，200日均线偏离/6月趋势斜率是真正未覆盖信号",
+        "mutation_directions": [
+          "$close/Mean($close,200)-1，价格相对200日均线偏离，Alpha158没有此窗口",
+          "Slope($close,120)/Mean($close,120)，6月价格趋势斜率归一化，比BETA60更长期"
+        ],
+        "crossover_potential": "250d-22d是唯一入库，需多样化"
+      },
+      "parent_ids": [
+        "traj_20260606T112000Z"
+      ],
+      "created_at": "2026-06-06T03:11:32.553145+00:00"
+    },
+    "traj_20260606T114000Z": {
+      "trajectory_id": "traj_20260606T114000Z",
+      "iteration": 5,
+      "phase": "original",
+      "hypothesis": "200日均线偏离+6月趋势斜率+均线金叉",
+      "expressions": [
+        "$close/Mean($close,200)-1",
+        "Slope($close,120)/Mean($close,120)",
+        "Mean($close,60)/Mean($close,200)-1"
+      ],
+      "ic_results": [
+        {
+          "ic": -0.005431,
+          "icir": -0.026,
+          "rank_ic": -0.007916,
+          "rank_icir": -0.0347,
+          "n_days": 1699,
+          "error": null,
+          "expression": "$close/Mean($close,200)-1",
+          "bull_rank_ic": 0.009654,
+          "bull_rank_icir": 0.0404,
+          "bull_n_days": 972,
+          "bear_rank_ic": -0.031407,
+          "bear_rank_icir": -0.1495,
+          "bear_n_days": 727,
+          "cross_regime_stable": false,
+          "regime_consistency": "unstable"
+        },
+        {
+          "ic": 0.017614,
+          "icir": 0.0827,
+          "rank_ic": -0.001855,
+          "rank_icir": -0.0091,
+          "n_days": 1699,
+          "error": null,
+          "expression": "Slope($close,120)/Mean($close,120)",
+          "bull_rank_ic": 0.011652,
+          "bull_rank_icir": 0.0545,
+          "bull_n_days": 972,
+          "bear_rank_ic": -0.019913,
+          "bear_rank_icir": -0.1066,
+          "bear_n_days": 727,
+          "cross_regime_stable": false,
+          "regime_consistency": "unstable"
+        },
+        {
+          "ic": 0.003809,
+          "icir": 0.0194,
+          "rank_ic": 0.013886,
+          "rank_icir": 0.0642,
+          "n_days": 1699,
+          "error": null,
+          "expression": "Mean($close,60)/Mean($close,200)-1",
+          "bull_rank_ic": 0.027075,
+          "bull_rank_icir": 0.119,
+          "bull_n_days": 972,
+          "bear_rank_ic": -0.003747,
+          "bear_rank_icir": -0.0188,
+          "bear_n_days": 727,
+          "cross_regime_stable": false,
+          "regime_consistency": "unstable"
+        }
+      ],
+      "best_rank_icir": 0.064,
+      "accepted_count": 0,
+      "feedback": {
+        "signal_type": "momentum",
+        "what_worked": "均线金叉（60d/200d）RICIR=+0.064，Bull=+0.119，但Bear负",
+        "what_failed": "所有200日均线类信号Bull+/Bear- 方向不一致，MA类在熊市失效",
+        "market_mechanism": "均线信号在牛市为趋势跟随，熊市全线破位变成反向信号",
+        "blind_spots": "RSV_250（52周价格区间位置）和RSV_125是Alpha158未包含的长窗口RSV，方向可能更稳定",
+        "mutation_directions": [
+          "RSV_250：($close-Min(250))/(Max(250)-Min(250))，价格在52周范围内的位置，Alpha158只有RSV_5-60",
+          "RSV_125：($close-Min(125))/(Max(125)-Min(125))，6月价格区间位置"
+        ],
+        "crossover_potential": "250d-22d仍是唯一入库信号"
+      },
+      "parent_ids": [],
+      "created_at": "2026-06-06T03:13:21.168785+00:00"
+    },
+    "traj_20260606T115000Z": {
+      "trajectory_id": "traj_20260606T115000Z",
+      "iteration": 6,
+      "phase": "original",
+      "hypothesis": "RSV_250/125/500：52周/6月/2年价格区间位置",
+      "expressions": [
+        "($close-Min($close,250))/(Max($close,250)-Min($close,250)+0.0001)",
+        "($close-Min($close,125))/(Max($close,125)-Min($close,125)+0.0001)",
+        "($close-Min($close,500))/(Max($close,500)-Min($close,500)+0.0001)"
+      ],
+      "ic_results": [
+        {
+          "ic": 0.017195,
+          "icir": 0.0955,
+          "rank_ic": 0.009082,
+          "rank_icir": 0.0439,
+          "n_days": 1699,
+          "error": null,
+          "expression": "($close-Min($close,250))/(Max($close,250)-Min($close,250)+0.0001)",
+          "bull_rank_ic": 0.031013,
+          "bull_rank_icir": 0.1423,
+          "bull_n_days": 972,
+          "bear_rank_ic": -0.020241,
+          "bear_rank_icir": -0.1084,
+          "bear_n_days": 727,
+          "cross_regime_stable": false,
+          "regime_consistency": "unstable"
+        },
+        {
+          "ic": 0.007021,
+          "icir": 0.041,
+          "rank_ic": -0.003134,
+          "rank_icir": -0.0162,
+          "n_days": 1699,
+          "error": null,
+          "expression": "($close-Min($close,125))/(Max($close,125)-Min($close,125)+0.0001)",
+          "bull_rank_ic": 0.017467,
+          "bull_rank_icir": 0.0877,
+          "bull_n_days": 972,
+          "bear_rank_ic": -0.030678,
+          "bear_rank_icir": -0.1687,
+          "bear_n_days": 727,
+          "cross_regime_stable": false,
+          "regime_consistency": "unstable"
+        },
+        {
+          "ic": 0.017536,
+          "icir": 0.0946,
+          "rank_ic": 0.015614,
+          "rank_icir": 0.073,
+          "n_days": 1699,
+          "error": null,
+          "expression": "($close-Min($close,500))/(Max($close,500)-Min($close,500)+0.0001)",
+          "bull_rank_ic": 0.045587,
+          "bull_rank_icir": 0.198,
+          "bull_n_days": 972,
+          "bear_rank_ic": -0.024459,
+          "bear_rank_icir": -0.1342,
+          "bear_n_days": 727,
+          "cross_regime_stable": false,
+          "regime_consistency": "unstable"
+        }
+      ],
+      "best_rank_icir": 0.073,
+      "accepted_count": 0,
+      "feedback": {
+        "signal_type": "momentum",
+        "what_worked": "RSV_500 RICIR=+0.073，Bull=+0.198，但Bear=-0.134",
+        "what_failed": "所有RSV类均Bull+/Bear-，熊市价格在年度区间低位不预测正收益",
+        "market_mechanism": "在下跌市场中即使处于低区间位置也可能继续下跌（趋势延续），所以熊市RSV负",
+        "blind_spots": "250d-22d信号的log版本可能有更稳定的Bear IC；成交量增强版可能也有差异",
+        "mutation_directions": [
+          "Log版动量：Log($close/Ref($close,250))-Log($close/Ref($close,22))，减少极端值影响",
+          "量化增强：(250d-22d)*Power(Mean(vol,22)/Mean(vol,250),0.5)，放量动量更强"
+        ],
+        "crossover_potential": "250d-22d是迄今唯一通过的信号族"
+      },
+      "parent_ids": [],
+      "created_at": "2026-06-06T03:30:58.781777+00:00"
+    },
+    "traj_20260606T120000Z": {
+      "trajectory_id": "traj_20260606T120000Z",
+      "iteration": 7,
+      "phase": "mutation",
+      "hypothesis": "250d-22d动量变形：Log版/量化增强版/平方版",
+      "expressions": [
+        "Log($close/Ref($close,250))-Log($close/Ref($close,22))",
+        "($close/Ref($close,250)-1-($close/Ref($close,22)-1))*Power(Mean($volume,22)/Mean($volume,250),0.5)",
+        "($close/Ref($close,250)-1-($close/Ref($close,22)-1))*($close/Ref($close,250)-1-($close/Ref($close,22)-1))"
+      ],
+      "ic_results": [
+        {
+          "ic": 0.027681,
+          "icir": 0.1246,
+          "rank_ic": 0.034313,
+          "rank_icir": 0.1463,
+          "n_days": 1699,
+          "error": null,
+          "expression": "Log($close/Ref($close,250))-Log($close/Ref($close,22))",
+          "bull_rank_ic": 0.052869,
+          "bull_rank_icir": 0.2098,
+          "bull_n_days": 972,
+          "bear_rank_ic": 0.009502,
+          "bear_rank_icir": 0.046,
+          "bear_n_days": 727,
+          "cross_regime_stable": false,
+          "regime_consistency": "unstable"
+        },
+        {
+          "ic": 0.022749,
+          "icir": 0.1035,
+          "rank_ic": 0.035562,
+          "rank_icir": 0.1524,
+          "n_days": 1699,
+          "error": null,
+          "expression": "($close/Ref($close,250)-1-($close/Ref($close,22)-1))*Power(Mean($volume,22)/Mean($volume,250),0.5)",
+          "bull_rank_ic": 0.052938,
+          "bull_rank_icir": 0.2096,
+          "bull_n_days": 972,
+          "bear_rank_ic": 0.012331,
+          "bear_rank_icir": 0.0608,
+          "bear_n_days": 727,
+          "cross_regime_stable": true,
+          "regime_consistency": "momentum"
+        },
+        {
+          "ic": 0.018802,
+          "icir": 0.1195,
+          "rank_ic": 0.002822,
+          "rank_icir": 0.0149,
+          "n_days": 1699,
+          "error": null,
+          "expression": "($close/Ref($close,250)-1-($close/Ref($close,22)-1))*($close/Ref($close,250)-1-($close/Ref($close,22)-1))",
+          "bull_rank_ic": 0.03224,
+          "bull_rank_icir": 0.1548,
+          "bull_n_days": 972,
+          "bear_rank_ic": -0.036509,
+          "bear_rank_icir": -0.2401,
+          "bear_n_days": 727,
+          "cross_regime_stable": false,
+          "regime_consistency": "unstable"
+        }
+      ],
+      "best_rank_icir": 0.152,
+      "accepted_count": 1,
+      "feedback": {
+        "signal_type": "momentum",
+        "what_worked": "(250d-22d)×sqrt(vol22/vol250) RICIR=+0.152，Bear=+0.061✓比纯版更强！成交量增强有效",
+        "what_failed": "Log版Bear=+0.046<0.05差一点；平方版Bear=-0.240方向反转",
+        "market_mechanism": "放量的12月动量更可靠：量价配合的趋势比无量趋势更稳定，熊市中同样成立",
+        "blind_spots": "继续测试：不同量权重（线性/对数/成交额）；不同skip期（2月/3月）",
+        "mutation_directions": [
+          "成交额权重：(250d-22d)*Mean(vol×close,22)/Mean(vol×close,250)，资金流比换手更精确",
+          "2月skip：$close/Ref($close,250)-1-($close/Ref($close,44)-1)，测试44日skip"
+        ],
+        "crossover_potential": "两个信号同族，需要不同机制的第三个因子"
+      },
+      "parent_ids": [
+        "traj_20260606T064000Z"
+      ],
+      "created_at": "2026-06-06T04:53:14.352668+00:00"
+    },
+    "traj_20260606T121000Z": {
+      "trajectory_id": "traj_20260606T121000Z",
+      "iteration": 8,
+      "phase": "mutation",
+      "hypothesis": "成交额权重/2月skip/44日量增强变体",
+      "expressions": [
+        "($close/Ref($close,250)-1-($close/Ref($close,22)-1))*Mean($volume*$close,22)/Mean($volume*$close,250)",
+        "$close/Ref($close,250)-1-($close/Ref($close,44)-1)",
+        "($close/Ref($close,250)-1-($close/Ref($close,22)-1))*Power(Mean($volume,44)/Mean($volume,250),0.5)"
+      ],
+      "ic_results": [
+        {
+          "ic": 0.018871,
+          "icir": 0.0915,
+          "rank_ic": 0.03626,
+          "rank_icir": 0.1578,
+          "n_days": 1699,
+          "error": null,
+          "expression": "($close/Ref($close,250)-1-($close/Ref($close,22)-1))*Mean($volume*$close,22)/Mean($volume*$close,250)",
+          "bull_rank_ic": 0.0526,
+          "bull_rank_icir": 0.2107,
+          "bull_n_days": 972,
+          "bear_rank_ic": 0.014413,
+          "bear_rank_icir": 0.0727,
+          "bear_n_days": 727,
+          "cross_regime_stable": true,
+          "regime_consistency": "momentum"
+        },
+        {
+          "ic": 0.024676,
+          "icir": 0.1166,
+          "rank_ic": 0.040061,
+          "rank_icir": 0.1776,
+          "n_days": 1699,
+          "error": null,
+          "expression": "$close/Ref($close,250)-1-($close/Ref($close,44)-1)",
+          "bull_rank_ic": 0.063009,
+          "bull_rank_icir": 0.264,
+          "bull_n_days": 972,
+          "bear_rank_ic": 0.00938,
+          "bear_rank_icir": 0.0462,
+          "bear_n_days": 727,
+          "cross_regime_stable": false,
+          "regime_consistency": "unstable"
+        },
+        {
+          "ic": 0.022181,
+          "icir": 0.101,
+          "rank_ic": 0.03518,
+          "rank_icir": 0.1506,
+          "n_days": 1699,
+          "error": null,
+          "expression": "($close/Ref($close,250)-1-($close/Ref($close,22)-1))*Power(Mean($volume,44)/Mean($volume,250),0.5)",
+          "bull_rank_ic": 0.052916,
+          "bull_rank_icir": 0.2098,
+          "bull_n_days": 972,
+          "bear_rank_ic": 0.011467,
+          "bear_rank_icir": 0.0563,
+          "bear_n_days": 727,
+          "cross_regime_stable": true,
+          "regime_consistency": "momentum"
+        }
+      ],
+      "best_rank_icir": 0.158,
+      "accepted_count": 2,
+      "feedback": {
+        "signal_type": "momentum",
+        "what_worked": "成交额权重RICIR=+0.158最高！Bear=+0.073；44日量增强+0.151,Bear=+0.056。两者均入库",
+        "what_failed": "2月skip RICIR=+0.178最高但Bear=+0.046<0.05仍失败",
+        "market_mechanism": "成交额（资金流量而非换手）更精确反映机构参与度；2月skip信号最强但熊市稍弱",
+        "blind_spots": "2月skip+成交额增强可能同时提高强度和Bear IC",
+        "mutation_directions": [
+          "2月skip+量增强：($close/Ref($close,250)-1-($close/Ref($close,44)-1))*Power(Mean($volume,22)/Mean($volume,250),0.5)",
+          "成交额44日：(250d-22d)*Mean(vol×close,44)/Mean(vol×close,250)"
+        ],
+        "crossover_potential": "4/5，再1个触发批量回测"
+      },
+      "parent_ids": [
+        "traj_20260606T064000Z"
+      ],
+      "created_at": "2026-06-06T06:27:39.050827+00:00"
+    }
+  }
 }

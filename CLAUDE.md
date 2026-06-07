@@ -141,24 +141,28 @@ MLFLOW_ALLOW_FILE_STORE=true python scripts/run.py --config runs/current/config.
 | `hypothesis` | string | One-line description of what is being tested |
 | `universe` | string | `csi300` |
 | `train_start` | date | Training window start (e.g. `"2018-01-01"`) |
-| `train_end` | date | Fixed: `"2023-11-30"` |
-| `valid_start` | date | Fixed: `"2023-12-01"` |
-| `valid_end` | date | Fixed: `"2024-05-31"` |
-| `test_start` | date | Fixed: `"2024-12-01"` |
-| `test_end` | date | Fixed: `"2025-05-31"` |
-| `topk` | int | Number of stocks to hold (5–50) |
-| `n_drop` | int | Max stocks replaced per rebalance (1–10) |
-| `label_expr` | string | Qlib label expression (prediction target) |
+| `train_end` | date | Fixed: `"2025-05-31"` |
+| `valid_start` | date | Fixed: `"2025-06-01"` |
+| `valid_end` | date | Fixed: `"2025-11-30"` |
+| `test_start` | date | Fixed: `"2026-01-01"` |
+| `test_end` | date | Fixed: `"2026-05-31"` |
+| `topk` | int | Stocks to hold — **baseline: 20** |
+| `n_drop` | int | Max replacements per rebalance — **baseline: 10** |
+| `label_expr` | string | Qlib label — **baseline: `Ref($close,-10)/Ref($close,-1)-1`** |
 | `account` | int | Initial capital (default 10,000,000) |
-| `model_params` | object | LightGBM hyperparameters |
+| `conv_window` | int | Convergence check window in rounds (default 50) |
+| `conv_min_delta` | float | Min train-MSE improvement per window to keep training (default 0.001) |
+| `max_estimators` | int | Hard cap on training rounds (default 10000) |
+| `model_params` | object | LightGBM hyperparameters (lgb-native keys, e.g. `objective` not `loss`) |
 
 ### Tunable search dimensions
 
-- **topk**: 5, 8, 10, 12, 15, 20, 25, 30, 50
-- **n_drop**: 1, 2, 3, 4, 5, 7, 10
-- **learning_rate**: 0.01, 0.03, 0.05, 0.07, 0.1
-- **n_estimators**: 200, 500, 800, 1000, 1500
-- **label_expr**: 2d / 5d / 10d forward return
+- **topk**: 10, 15, 20 (baseline), 25, 30
+- **n_drop**: 5, 8, 10 (baseline), 15
+- **learning_rate**: 0.03, 0.05 (baseline), 0.07, 0.1
+- **max_estimators**: 800, 1000, 1200 (baseline), 1500
+- **label_expr**: 5d / 10d (baseline) / 22d forward return
+- **lambda_l1 / lambda_l2**: 60/180, 120/320 (baseline), 200/500
 - **train_start**: 2016, 2017, 2018, 2019, 2020
 
 ### Factors
@@ -167,4 +171,11 @@ All factors are Qlib Alpha158 (158 price/volume features). No manual factor engi
 
 ### Model
 
-Qlib `LGBModel` (LightGBM). Strategy: `TopkDropoutStrategy` with T+1 rules, `deal_price="open"`.
+Direct `lgb.train()` (LightGBM) with `TrainConvergenceCallback` — stops when train-MSE improvement
+over `conv_window` rounds drops below `conv_min_delta`.  No validation set is used to avoid
+distribution-shift misfires from the monthly rolling window.
+Strategy: `TopkDropoutStrategy` with T+1 rules, `deal_price="open"`.
+
+**v3 baseline performance (2026-01-01 ~ 2026-05-31, CSI300, topk=20, n_drop=10, label=10d, converged ~4100 rounds/month):**
+- Annualised return: +51.36% vs benchmark +15.87%
+- Sharpe: 2.959 | Max drawdown: -5.25% | IR: +3.602 | Win rate: 61.1%
