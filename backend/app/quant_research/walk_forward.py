@@ -129,6 +129,7 @@ def run(config: RunConfig) -> dict[str, Any]:
         filter_st=config.filter_st,
         filter_suspended=config.filter_suspended,
         filter_new_listing=config.filter_new_listing,
+        new_listing_days=getattr(config, "new_listing_days", 60),
         min_price=config.min_price,
         min_avg_volume_m=config.min_avg_volume_m,
     )

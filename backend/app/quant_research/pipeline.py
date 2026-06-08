@@ -268,6 +268,27 @@ def _resolve_universe(config: RunConfig) -> list[str]:
             _log(f"  CSI300 获取失败 ({e})，使用默认20只")
             return _DEFAULT_UNIVERSE
 
+    if config.universe == "shanghai_main":
+        _log("  正在获取上交所主板A股成分（排除科创板688）...")
+        import akshare as ak
+        try:
+            df_all = ak.stock_info_a_code_name()
+            df_all["code"] = df_all["code"].astype(str).str.zfill(6)
+            # SH main board: 600xxx / 601xxx / 603xxx / 605xxx
+            # Exclude 688xxx (STAR Market/科创板, ±20% limit like ChiNext)
+            mask = (
+                df_all["code"].str.startswith("6") &
+                ~df_all["code"].str.startswith("688")
+            )
+            codes = df_all[mask]["code"].tolist()
+            _log(f"  上交所主板A股: {len(codes)} 只（待过滤ST/新股/低流动性）")
+            _log("  [H1] 幸存者偏差：使用今日在市股票，历史回测不含已退市股票")
+            config.universe_codes = codes
+            return codes
+        except Exception as e:
+            _log(f"  上交所主板A股获取失败 ({e})，使用默认股票池")
+            return _DEFAULT_UNIVERSE
+
     if config.universe.startswith("["):
         try:
             codes = json.loads(config.universe)

@@ -50,6 +50,66 @@ Python 负责计算（IC 评估、回测），你负责智能决策。
 
 ---
 
+## 第零步：选择股票池（必须等待用户回答后才能继续）
+
+**在执行任何操作前，先向用户询问以下问题，等待回答后再继续。**
+
+---
+
+请选择本次因子挖掘使用的**股票池**：
+
+| 选项 | 股票池 | 说明 |
+|------|--------|------|
+| **1** | 沪深300 (CSI300) | 300只蓝筹，流动性最强；**已有2021-2026历史断点，无需重新训练** |
+| **2** | 上交所主板A股 | 约700-900只主板股（过滤后）；覆盖更广，可能发现更多超额；**需从头下载数据+训练** |
+
+> 注：上交所主板A股 = 代码以6开头的股票，排除科创板（688）；应用 ST过滤 + 上市满1年 + 日均成交额≥1亿元 过滤。
+
+---
+
+**根据用户的选择，执行以下操作：**
+
+### 用户选择 1（CSI300）
+
+不修改 `runs/current/config.json`，直接进入第一步。
+
+### 用户选择 2（上交所主板A股）
+
+修改 `runs/current/config.json`，同时提示用户此选项需重新训练：
+
+```python
+python3 -c "
+import json
+from pathlib import Path
+
+cfg = json.loads(Path('runs/current/config.json').read_text())
+
+# 切换股票池
+cfg['universe'] = 'shanghai_main'
+cfg['universe_codes'] = []          # 清空缓存，触发重新从 AkShare 获取
+
+# 上交所主板 A 股专用风险过滤参数（比 CSI300 更严格）
+cfg['new_listing_days']  = 252      # 上市满1个交易年（约1年）
+cfg['min_avg_volume_m']  = 100.0    # 日均成交额≥1亿元（比CSI300的5千万更严格）
+cfg['filter_st']         = True
+cfg['filter_new_listing'] = True
+
+# 清空断点（新股票池需重新训练）
+cfg['run_id'] = 'alpha_shanghai_main'
+cfg['backtest_only'] = False
+cfg['year_only'] = 0
+
+json.dump(cfg, open('runs/current/config.json', 'w'), indent=2, ensure_ascii=False)
+print('✅ 已切换至上交所主板A股')
+print('   universe=shanghai_main  new_listing_days=252  min_avg_volume_m=100')
+print('⚠️  注意：需要重新下载约700-900只股票历史数据并从头训练模型（耗时较长）')
+"
+```
+
+切换后，第一次运行会自动从 AkShare 下载全部股票历史数据，时间约 10-30 分钟。
+
+---
+
 ## 第一步：加载完整状态
 
 读取以下**所有**文件：

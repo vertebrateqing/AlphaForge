@@ -54,7 +54,8 @@ class RunConfig:
     # ── Risk controls (P0: hard exclusions, P1: position limits) ──────────────
     filter_st:            bool  = True    # P0: exclude ST/ST* stocks
     filter_suspended:     bool  = True    # P0: exclude stocks suspended in last 3 days
-    filter_new_listing:   bool  = True    # P0: exclude stocks listed < 60 trading days
+    filter_new_listing:   bool  = True    # P0: exclude stocks listed < N trading days
+    new_listing_days:     int   = 60      # P0: minimum trading days since listing (60≈3mo)
     min_price:            float = 1.0     # P0: exclude penny stocks (yuan)
     min_avg_volume_m:     float = 50.0   # P0: min avg daily turnover (million yuan)
     max_single_position:  float = 0.05   # P1: max 5% single stock weight
