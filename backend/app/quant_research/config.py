@@ -58,12 +58,14 @@ class RunConfig:
     benchmark: str = "SH000300"
 
     # ── Risk controls (P0: hard exclusions, P1: position limits) ──────────────
-    filter_st:            bool  = True    # P0: exclude ST/ST* stocks
-    filter_suspended:     bool  = True    # P0: exclude stocks suspended in last 3 days
-    filter_new_listing:   bool  = True    # P0: exclude stocks listed < N trading days
-    new_listing_days:     int   = 60      # P0: minimum trading days since listing (60≈3mo)
-    min_price:            float = 1.0     # P0: exclude penny stocks (yuan)
-    min_avg_volume_m:     float = 50.0   # P0: min avg daily turnover (million yuan)
+    filter_st:                  bool  = True   # P0: exclude ST/ST* stocks
+    filter_suspended:           bool  = True   # P0: exclude stocks suspended last 3 days
+    filter_new_listing:         bool  = True   # P0: exclude stocks listed < N trading days
+    new_listing_days:           int   = 60     # P0: minimum trading days since listing
+    min_price:                  float = 1.0    # P0: exclude penny stocks (yuan)
+    min_avg_volume_m:           float = 50.0   # P0: min avg daily turnover (million yuan)
+    min_market_cap_b:           float = 0.0    # P0: min floating market cap (亿元, 0=off)
+    exclude_negative_net_assets: bool = False  # P0: exclude negative BPS (年报净资产<0)
     max_single_position:  float = 0.05   # P1: max 5% single stock weight
     max_turnover_rate:    float = 1.0    # P1: max daily portfolio turnover rate (1.0=100%)
 

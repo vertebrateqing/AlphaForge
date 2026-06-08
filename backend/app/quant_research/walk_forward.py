@@ -136,6 +136,8 @@ def run(config: RunConfig) -> dict[str, Any]:
         # volume/price/listing checks must not see future (test-period) data.
         volume_ref_end=config.test_start,
         volume_lookback_days=252,   # ≈ 1 trading year
+        min_market_cap_b=getattr(config, "min_market_cap_b", 0.0),
+        exclude_negative_net_assets=getattr(config, "exclude_negative_net_assets", False),
     )
     total_excl = sum(len(v) for v in excl.values())
     if total_excl:

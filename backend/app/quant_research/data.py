@@ -9,8 +9,12 @@ write_qlib_data(bars_dict, bench, qlib_dir)  — write Qlib binary files
 
 from __future__ import annotations
 
+import json
+import logging
 import shutil
 import struct
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from datetime import date as _date
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -19,6 +23,8 @@ import pandas as pd
 
 if TYPE_CHECKING:
     pass
+
+_log = logging.getLogger(__name__)
 
 # Parquet cache lives next to scripts/ so the pipeline reuses the same cache
 # whether invoked via scripts/run.py or directly.
@@ -164,6 +170,81 @@ def get_st_symbols() -> set[str]:
         return set()
 
 
+def fetch_fundamentals(codes: list[str]) -> dict[str, dict]:
+    """Fetch floating market cap and latest annual BPS for each stock.
+
+    Results are cached in scripts/.cache/fundamentals_YYYY-MM-DD.json with a
+    24-hour TTL so repeated calls within the same day are instant.
+
+    Returns:
+        {code: {"float_cap_b": float,   # floating market cap 亿元 (0=unknown)
+                "bps":         float}}  # latest annual BPS 每股净资产 (None=unknown)
+
+    Note: uses AkShare real-time/latest-available data, not historical snapshots.
+    Market cap has mild look-ahead bias for historical backtests; the BPS value
+    is from the most recent completed annual report (fiscal year-end).
+    """
+    CACHE_DIR.mkdir(parents=True, exist_ok=True)
+    cache_file = CACHE_DIR / f"fundamentals_{_date.today().isoformat()}.json"
+
+    cached: dict[str, dict] = {}
+    if cache_file.exists():
+        try:
+            cached = json.loads(cache_file.read_text(encoding="utf-8"))
+        except Exception:
+            cached = {}
+
+    missing = [c for c in codes if c not in cached]
+    if not missing:
+        return {c: cached.get(c, {"float_cap_b": 0.0, "bps": None}) for c in codes}
+
+    _log.info("Fetching fundamentals for %d stocks (cache miss)...", len(missing))
+
+    def _fetch_one(code: str) -> tuple[str, dict]:
+        import akshare as ak
+        result: dict = {"float_cap_b": 0.0, "bps": None}
+        # ── Floating market cap ──────────────────────────────────────────────
+        try:
+            info = ak.stock_individual_info_em(symbol=code)
+            info_d = dict(zip(info["item"], info["value"]))
+            cap_yuan = float(info_d.get("流通市值", 0) or 0)
+            result["float_cap_b"] = round(cap_yuan / 1e8, 4)
+        except Exception:
+            pass
+        # ── BPS from latest annual report (按年度) ───────────────────────────
+        try:
+            df = ak.stock_financial_abstract_ths(symbol=code, indicator="按年度")
+            if "每股净资产" in df.columns and "报告期" in df.columns:
+                # Keep only fiscal year-end reports (YYYYMMDD ending in 1231)
+                annual = df[df["报告期"].astype(str).str.endswith("1231")]
+                if annual.empty:
+                    annual = df  # fallback: use any period
+                bps_series = pd.to_numeric(annual["每股净资产"], errors="coerce").dropna()
+                if not bps_series.empty:
+                    result["bps"] = float(bps_series.iloc[0])
+        except Exception:
+            pass
+        return code, result
+
+    # Parallel fetch (max_workers=5 to stay within AkShare rate limits)
+    with ThreadPoolExecutor(max_workers=5) as pool:
+        futures = {pool.submit(_fetch_one, c): c for c in missing}
+        done = 0
+        for fut in as_completed(futures):
+            code, data = fut.result()
+            cached[code] = data
+            done += 1
+            if done % 100 == 0:
+                _log.info("  fundamentals: %d/%d", done, len(missing))
+
+    try:
+        cache_file.write_text(json.dumps(cached, ensure_ascii=False), encoding="utf-8")
+    except Exception:
+        pass
+
+    return {c: cached.get(c, {"float_cap_b": 0.0, "bps": None}) for c in codes}
+
+
 def filter_tradeable_universe(
     bars_dict: dict[str, pd.DataFrame],
     filter_st: bool = True,
@@ -175,17 +256,22 @@ def filter_tradeable_universe(
     new_listing_days: int = 60,
     volume_ref_end: str | None = None,
     volume_lookback_days: int = 252,
+    min_market_cap_b: float = 0.0,
+    exclude_negative_net_assets: bool = False,
 ) -> tuple[dict[str, pd.DataFrame], dict[str, list[str]]]:
     """Filter bars_dict to remove untradeable stocks.
 
     Args:
-        volume_ref_end:       Use only data <= this date when computing volume,
-                              price, suspension. Pass test_start to avoid
-                              look-ahead bias (do NOT use future data to decide
-                              which stocks are tradeable). None = use all data.
-        volume_lookback_days: How many trading days before volume_ref_end to
-                              average when checking min_avg_volume_m (default 252,
-                              ≈ 1 trading year).
+        volume_ref_end:              Use only data < this date for volume/price/
+                                     suspension checks. Pass test_start to avoid
+                                     look-ahead bias. None = use all data.
+        volume_lookback_days:        Trading days before volume_ref_end to average
+                                     for min_avg_volume_m check (default 252 ≈ 1yr).
+        min_market_cap_b:            Minimum floating market cap in 亿元. 0 = disabled.
+                                     Uses current AkShare data (slight look-ahead for
+                                     historical backtests).
+        exclude_negative_net_assets: If True, exclude stocks whose most recent annual
+                                     report shows negative BPS (每股净资产 < 0).
 
     Returns:
         (filtered_bars_dict, exclusion_log)
@@ -194,10 +280,17 @@ def filter_tradeable_universe(
     exclusions: dict[str, list[str]] = {
         "st": [], "suspended": [], "new_listing": [],
         "min_price": [], "low_volume": [],
+        "low_market_cap": [], "negative_net_assets": [],
     }
 
     # Fetch ST list once (do it only if filter_st=True)
     st_set: set[str] = get_st_symbols() if filter_st else set()
+
+    # Pre-fetch fundamentals (market cap + BPS) if either filter is enabled.
+    # One batch call before the main loop avoids per-stock AkShare overhead.
+    fundamentals: dict[str, dict] = {}
+    if min_market_cap_b > 0 or exclude_negative_net_assets:
+        fundamentals = fetch_fundamentals(list(bars_dict.keys()))
 
     filtered: dict[str, pd.DataFrame] = {}
     for code, df in bars_dict.items():
@@ -248,6 +341,22 @@ def filter_tradeable_universe(
             )
             if avg_amount_m < min_avg_volume_m:
                 exclusions["low_volume"].append(code)
+                continue
+
+        # P0-6: Minimum floating market cap filter (使用 AkShare 最新数据，略有前视偏差)
+        if min_market_cap_b > 0:
+            cap_b = fundamentals.get(code, {}).get("float_cap_b", 0.0) or 0.0
+            if cap_b > 0 and cap_b < min_market_cap_b:
+                exclusions["low_market_cap"].append(code)
+                continue
+            # If cap_b == 0 (fetch failed), let the stock through rather than
+            # incorrectly excluding it due to a data gap.
+
+        # P0-7: Negative net assets filter (最近年报净资产为负)
+        if exclude_negative_net_assets:
+            bps = fundamentals.get(code, {}).get("bps", None)
+            if bps is not None and bps < 0:
+                exclusions["negative_net_assets"].append(code)
                 continue
 
         filtered[code] = df

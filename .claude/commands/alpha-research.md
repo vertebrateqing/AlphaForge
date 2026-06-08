@@ -89,10 +89,12 @@ cfg['universe'] = 'shanghai_main'
 cfg['universe_codes'] = []          # 清空缓存，触发重新从 AkShare 获取
 
 # 上交所主板 A 股专用风险过滤参数（比 CSI300 更严格）
-cfg['new_listing_days']  = 252      # 上市满1个交易年（约1年）
-cfg['min_avg_volume_m']  = 100.0    # 日均成交额≥1亿元（比CSI300的5千万更严格）
-cfg['filter_st']         = True
-cfg['filter_new_listing'] = True
+cfg['new_listing_days']              = 252      # 上市满1个交易年
+cfg['min_avg_volume_m']              = 100.0    # 日均成交额≥1亿元
+cfg['filter_st']                     = True
+cfg['filter_new_listing']            = True
+cfg['min_market_cap_b']              = 20.0     # 流通市值≥20亿元
+cfg['exclude_negative_net_assets']   = True     # 剔除年报净资产为负的股票
 
 # 基准指数：上交所主板用上证综指（SH000001）更合理
 cfg['benchmark']         = 'SH000001'
