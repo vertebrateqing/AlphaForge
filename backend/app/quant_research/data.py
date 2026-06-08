@@ -288,17 +288,20 @@ def write_qlib_data(
     # We track the last REAL data date in a marker file to distinguish it from the
     # 10 synthetic future-weekday padding entries that extend the calendar.
     _cal_file    = qlib_dir / "calendars" / "day.txt"
-    _marker_file = qlib_dir / ".last_data_date"   # written on each full build
+    _marker_file = qlib_dir / ".last_data_date"   # format: "YYYY-MM-DD|BENCHMARK_SYM"
     if qlib_dir.exists() and _cal_file.exists():
         _existing_cal = [l.strip() for l in _cal_file.read_text().splitlines() if l.strip()]
         _last_real_date = max(all_dates) if all_dates else ""
-        _built_date = _marker_file.read_text().strip() if _marker_file.exists() else ""
-        if _last_real_date <= _built_date:
-            # Binary is up-to-date: no new data → reuse existing binary
+        _marker_parts = (_marker_file.read_text().strip().split("|")
+                         if _marker_file.exists() else ["", ""])
+        _built_date, _built_bench = _marker_parts[0], (_marker_parts[1] if len(_marker_parts) > 1 else "")
+        bench_sym_upper = benchmark_symbol.upper()
+        if _last_real_date <= _built_date and bench_sym_upper == _built_bench:
+            # Binary is up-to-date: no new data and same benchmark → reuse
             _existing_syms = [d.name.upper() for d in (qlib_dir / "features").iterdir()
                               if d.is_dir()] if (qlib_dir / "features").exists() else []
             return _existing_cal, _existing_syms
-        # New data available → fall through to full rebuild
+        # New data or benchmark changed → fall through to full rebuild
     if qlib_dir.exists():
         shutil.rmtree(qlib_dir)
     qlib_dir.mkdir(parents=True, exist_ok=True)
@@ -340,10 +343,10 @@ def write_qlib_data(
     stock_lines = [line for line in inst_lines if bench_sym_upper not in line]
     (inst_dir / "custom.txt").write_text("\n".join(stock_lines) + "\n")
 
-    # ── Step 7: Write last-real-data-date marker ──────────────────────────
-    # Used by the early-return guard to detect when new data requires a rebuild.
+    # ── Step 7: Write marker (date|benchmark) ────────────────────────────
+    # Used by the early-return guard: rebuild when new data OR benchmark changes.
     _last_real = max(all_dates) if all_dates else ""
-    (qlib_dir / ".last_data_date").write_text(_last_real)
+    (qlib_dir / ".last_data_date").write_text(f"{_last_real}|{benchmark_symbol.upper()}")
 
     return global_calendar, qlib_symbols
 
