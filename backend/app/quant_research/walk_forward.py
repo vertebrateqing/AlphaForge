@@ -132,6 +132,10 @@ def run(config: RunConfig) -> dict[str, Any]:
         new_listing_days=getattr(config, "new_listing_days", 60),
         min_price=config.min_price,
         min_avg_volume_m=config.min_avg_volume_m,
+        # Use data strictly before test_start to avoid look-ahead bias:
+        # volume/price/listing checks must not see future (test-period) data.
+        volume_ref_end=config.test_start,
+        volume_lookback_days=252,   # ≈ 1 trading year
     )
     total_excl = sum(len(v) for v in excl.values())
     if total_excl:

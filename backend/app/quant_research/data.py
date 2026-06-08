@@ -173,8 +173,19 @@ def filter_tradeable_universe(
     min_avg_volume_m: float = 50.0,
     suspended_days: int = 3,
     new_listing_days: int = 60,
+    volume_ref_end: str | None = None,
+    volume_lookback_days: int = 252,
 ) -> tuple[dict[str, pd.DataFrame], dict[str, list[str]]]:
     """Filter bars_dict to remove untradeable stocks.
+
+    Args:
+        volume_ref_end:       Use only data <= this date when computing volume,
+                              price, suspension. Pass test_start to avoid
+                              look-ahead bias (do NOT use future data to decide
+                              which stocks are tradeable). None = use all data.
+        volume_lookback_days: How many trading days before volume_ref_end to
+                              average when checking min_avg_volume_m (default 252,
+                              ≈ 1 trading year).
 
     Returns:
         (filtered_bars_dict, exclusion_log)
@@ -193,35 +204,47 @@ def filter_tradeable_universe(
         if df.empty:
             continue
 
+        # Slice to reference window (≤ volume_ref_end) for all recency checks.
+        # This avoids look-ahead bias: e.g. a stock may be illiquid in 2021 but
+        # very liquid in 2026 — we must NOT use 2026 data to include it in 2021.
+        if volume_ref_end is not None:
+            df_ref = df[df["date"].astype(str) < volume_ref_end]
+        else:
+            df_ref = df
+
+        if df_ref.empty:
+            # Stock has no data before the reference date → skip
+            exclusions["new_listing"].append(code)
+            continue
+
         # P0-1: ST filter
         if filter_st and code in st_set:
             exclusions["st"].append(code)
             continue
 
-        # P0-2: Suspension filter — last N days all have volume=0
+        # P0-2: Suspension filter — last N days (in ref window) all have volume=0
         if filter_suspended:
-            recent = df.tail(suspended_days)
+            recent = df_ref.tail(suspended_days)
             if len(recent) >= suspended_days and (recent["volume"].fillna(0) == 0).all():
                 exclusions["suspended"].append(code)
                 continue
 
-        # P0-3: New listing filter — data spans < new_listing_days trading days
-        if filter_new_listing and len(df) < new_listing_days:
+        # P0-3: New listing filter — trading days in ref window < new_listing_days
+        if filter_new_listing and len(df_ref) < new_listing_days:
             exclusions["new_listing"].append(code)
             continue
 
-        # P0-4: Minimum price filter (most recent close)
-        last_close = float(df["close"].iloc[-1]) if "close" in df.columns else 0.0
+        # P0-4: Minimum price filter — last close in ref window
+        last_close = float(df_ref["close"].iloc[-1]) if "close" in df_ref.columns else 0.0
         if min_price > 0 and last_close < min_price:
             exclusions["min_price"].append(code)
             continue
 
-        # P0-5: Minimum liquidity filter
-        # volume in shares; estimate turnover in million yuan using close price
-        if min_avg_volume_m > 0 and "volume" in df.columns:
-            recent_vol = df.tail(20)
+        # P0-5: Minimum liquidity filter — avg daily turnover over lookback window
+        if min_avg_volume_m > 0 and "volume" in df_ref.columns:
+            vol_window = df_ref.tail(volume_lookback_days)
             avg_amount_m = (
-                float((recent_vol["volume"] * recent_vol["close"]).mean()) / 1e6
+                float((vol_window["volume"] * vol_window["close"]).mean()) / 1e6
             )
             if avg_amount_m < min_avg_volume_m:
                 exclusions["low_volume"].append(code)
