@@ -16,6 +16,9 @@
 
     # 强制用指定checkpoint文件
     python scripts/live_signal.py --ckpt runs/baseline_alpha158_2021_2026/checkpoints/pred_065_2026-05.parquet
+
+    # 跳过 AkShare 数据刷新（快速模式，适合测试）
+    python scripts/live_signal.py --skip-refresh
 """
 from __future__ import annotations
 
@@ -196,6 +199,34 @@ def commission(shares: int, price: float, side: str) -> float:
     return max(shares * price * rate, MIN_COST)
 
 
+# ── AkShare 缓存刷新 ──────────────────────────────────────────────────────────
+
+def refresh_live_data(codes: list[str], today_str: str) -> tuple[int, str]:
+    """刷新 CSI300 全部股票的 AkShare 本地缓存.
+
+    直接复用 fetch_bars() 的缓存逻辑：若缓存最新日期 >= today_str 则命中缓存秒级返回；
+    否则重新从 AkShare 下载并覆盖缓存文件。
+
+    Returns:
+        (处理股票数, 缓存中最新数据日期 YYYY-MM-DD)
+    """
+    from app.quant_research.data import fetch_bars
+    DATA_START = "2015-01-01"
+    processed = 0
+    latest_date = ""
+    for code in codes:
+        try:
+            df = fetch_bars(code, DATA_START, today_str)
+            if not df.empty:
+                d = str(df["date"].max())
+                if d > latest_date:
+                    latest_date = d
+            processed += 1
+        except Exception:
+            pass
+    return processed, latest_date
+
+
 # ── 输出格式化 ────────────────────────────────────────────────────────────────
 
 def print_section(title: str) -> None:
@@ -213,6 +244,7 @@ def print_signal(
     to_sell: list[str],
     target: list[str],
     names: dict[str, str],
+    latest_data_date: str = "",
 ) -> None:
     """打印完整的每日信号报告."""
 
@@ -235,6 +267,16 @@ def print_signal(
     print(f"\n{'━'*62}")
     print(f"  📅 交易日: {target_date}   模型: {ckpt.name}{stale_hint}")
     print(f"  💼 当前 NAV ≈ {nav:,.0f} 元  （持仓 {len(positions)} 只 | 现金 {cash:,.0f} 元）")
+
+    # 数据新鲜度提示
+    if latest_data_date:
+        # 找 checkpoint 中最新的评分日期
+        ckpt_last_score = str(scores.name) if hasattr(scores, "name") and scores.name else ""
+        print(f"  📊 行情数据截至: {latest_data_date}")
+        # 若有新交易日数据超出 checkpoint 覆盖范围，提示更新模型
+        if latest_data_date > ckpt_date + "-31":
+            print(f"  💡 有新交易日数据超出模型覆盖期，建议月底运行月度训练更新评分")
+
     print(f"{'━'*62}")
 
     # ── 当前持仓 ──────────────────────────────────────────────────
@@ -460,6 +502,8 @@ def main() -> None:
                         help="收盘后确认成交，更新持仓记录")
     parser.add_argument("--show-positions", action="store_true", help="仅显示当前持仓")
     parser.add_argument("--capital", type=float, default=None, help="设置初始资金（仅首次使用）")
+    parser.add_argument("--skip-refresh", action="store_true",
+                        help="跳过 AkShare 数据刷新（加快速度，用于测试）")
     args = parser.parse_args()
 
     # 显示持仓模式
@@ -478,6 +522,21 @@ def main() -> None:
     target_date = (
         date.fromisoformat(args.date) if args.date else date.today()
     )
+
+    # ── 刷新 AkShare 行情缓存（commit/show-positions 模式不刷新）──────────────
+    latest_data_date = ""
+    if not args.skip_refresh and not args.commit:
+        cfg_path = REPO_DIR / "runs" / "current" / "config.json"
+        universe_codes: list[str] = []
+        if cfg_path.exists():
+            try:
+                universe_codes = json.loads(cfg_path.read_text()).get("universe_codes", [])
+            except Exception:
+                pass
+        if universe_codes:
+            print(f"  🔄 刷新行情缓存（{len(universe_codes)} 只）...", end="", flush=True)
+            _, latest_data_date = refresh_live_data(universe_codes, str(target_date))
+            print(f" 最新数据截至 {latest_data_date}" if latest_data_date else " 完成")
 
     # 找checkpoint + 加载分数
     ckpt = find_checkpoint(target_date, args.ckpt)
@@ -501,7 +560,8 @@ def main() -> None:
     all_codes = list(set(current_holdings + to_buy + to_sell + target))
     names = get_names(all_codes)
 
-    print_signal(target_date, ckpt, scores, state, to_buy, to_sell, target, names)
+    print_signal(target_date, ckpt, scores, state, to_buy, to_sell, target, names,
+                 latest_data_date=latest_data_date)
 
 
 if __name__ == "__main__":
