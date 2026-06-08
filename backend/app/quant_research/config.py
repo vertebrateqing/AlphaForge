@@ -51,6 +51,12 @@ class RunConfig:
     # Initial capital
     account: float = 10_000_000
 
+    # Benchmark index for performance comparison
+    # SH000300 = CSI300（沪深300，适合 csi300 股票池）
+    # SH000001 = 上证综指（适合 shanghai_main 股票池）
+    # SH000002 = 上证A股指数
+    benchmark: str = "SH000300"
+
     # ── Risk controls (P0: hard exclusions, P1: position limits) ──────────────
     filter_st:            bool  = True    # P0: exclude ST/ST* stocks
     filter_suspended:     bool  = True    # P0: exclude stocks suspended in last 3 days

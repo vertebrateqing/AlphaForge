@@ -350,7 +350,7 @@ def run_backtest(
             start_time=config.test_start,
             end_time=config.test_end,
             account=config.account,
-            benchmark="SH000300",
+            benchmark=config.benchmark,
             exchange_kwargs=EXCHANGE_KWARGS,
         )
     except Exception as exc:

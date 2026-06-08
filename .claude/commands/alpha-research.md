@@ -94,6 +94,9 @@ cfg['min_avg_volume_m']  = 100.0    # 日均成交额≥1亿元（比CSI300的5�
 cfg['filter_st']         = True
 cfg['filter_new_listing'] = True
 
+# 基准指数：上交所主板用上证综指（SH000001）更合理
+cfg['benchmark']         = 'SH000001'
+
 # 清空断点（新股票池需重新训练）
 cfg['run_id'] = 'alpha_shanghai_main'
 cfg['backtest_only'] = False

@@ -113,15 +113,20 @@ def _add_derived_cols(df: pd.DataFrame) -> pd.DataFrame:
 # fetch_benchmark — CSI300 index daily bars
 # ──────────────────────────────────────────────────────────────────────────────
 
-def fetch_benchmark(start: str, end: str) -> pd.DataFrame:
-    """Fetch CSI300 (sh000300) daily bars from AkShare.
+def fetch_benchmark(start: str, end: str, symbol: str = "SH000300") -> pd.DataFrame:
+    """Fetch index daily bars from AkShare.
+
+    Args:
+        symbol: Qlib-style symbol (e.g. "SH000300", "SH000001"). Converted to
+                AkShare lowercase format automatically (sh000300, sh000001).
 
     Returns a DataFrame with columns:
         date, open, high, low, close, volume, factor, vwap
     """
     import akshare as ak  # type: ignore[import]
 
-    df300 = ak.stock_zh_index_daily(symbol="sh000300").reset_index()
+    ak_symbol = symbol.lower()   # "SH000300" → "sh000300"
+    df300 = ak.stock_zh_index_daily(symbol=ak_symbol).reset_index()
     df300["date"] = df300["date"].astype(str)
     df300["factor"] = 1.0
     df300 = df300.sort_values("date").reset_index(drop=True)
@@ -235,16 +240,18 @@ def write_qlib_data(
     bars_dict: dict[str, pd.DataFrame],
     benchmark_df: pd.DataFrame,
     qlib_dir: Path,
+    benchmark_symbol: str = "SH000300",
 ) -> tuple[list[str], list[str]]:
     """Write bars_dict + benchmark to Qlib binary format.
 
     Rebuilds qlib_dir from scratch on every call (shutil.rmtree then mkdir).
 
     Args:
-        bars_dict:    Mapping of 6-digit A-share code → DataFrame
-                      (columns: date, open, high, low, close, volume, factor, vwap)
-        benchmark_df: CSI300 index DataFrame (same columns)
-        qlib_dir:     Target directory (e.g. ~/.qlib/qlib_data/cn_data)
+        bars_dict:        Mapping of 6-digit A-share code → DataFrame
+                          (columns: date, open, high, low, close, volume, factor, vwap)
+        benchmark_df:     Benchmark index DataFrame (same columns)
+        qlib_dir:         Target directory (e.g. ~/.qlib/qlib_data/cn_data)
+        benchmark_symbol: Qlib symbol for the benchmark (e.g. "SH000300", "SH000001")
 
     Returns:
         (global_calendar, qlib_symbols)
@@ -313,22 +320,24 @@ def write_qlib_data(
         inst_lines.append(f"{qsym}\t{dates[0]}\t{dates[-1]}")
         qlib_symbols.append(qsym)
 
-    # ── Step 5: Write features for CSI300 benchmark ──────────────────────
-    dates300 = benchmark_df["date"].astype(str).tolist()
+    # ── Step 5: Write features for benchmark index ───────────────────────
+    bench_sym_upper = benchmark_symbol.upper()   # e.g. "SH000300"
+    bench_sym_lower = benchmark_symbol.lower()   # e.g. "sh000300"
+    dates_bench = benchmark_df["date"].astype(str).tolist()
     _write_bin(
-        qlib_dir / "features" / "sh000300",
+        qlib_dir / "features" / bench_sym_lower,
         benchmark_df,
-        dates300,
+        dates_bench,
         date_to_idx,
         n_days,
     )
-    inst_lines.append(f"SH000300\t{dates300[0]}\t{dates300[-1]}")
+    inst_lines.append(f"{bench_sym_upper}\t{dates_bench[0]}\t{dates_bench[-1]}")
 
     # ── Step 6: Write instruments/all.txt and instruments/custom.txt ──────
     inst_dir = qlib_dir / "instruments"
     inst_dir.mkdir(exist_ok=True)
     (inst_dir / "all.txt").write_text("\n".join(inst_lines) + "\n")
-    stock_lines = [line for line in inst_lines if "SH000300" not in line]
+    stock_lines = [line for line in inst_lines if bench_sym_upper not in line]
     (inst_dir / "custom.txt").write_text("\n".join(stock_lines) + "\n")
 
     # ── Step 7: Write last-real-data-date marker ──────────────────────────

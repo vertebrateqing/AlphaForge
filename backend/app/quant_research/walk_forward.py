@@ -143,13 +143,15 @@ def run(config: RunConfig) -> dict[str, Any]:
     if not bars_dict:
         raise RuntimeError("No valid stock data loaded — cannot proceed.")
 
-    _step("1.2  获取沪深300指数（benchmark）")
-    bench_df = fetch_benchmark(DATA_START, DATA_END)
-    _log(f"  沪深300: {len(bench_df)} 条  {bench_df['date'].min()} ~ {bench_df['date'].max()}")
+    benchmark_sym = getattr(config, "benchmark", "SH000300")
+    _step(f"1.2  获取基准指数（{benchmark_sym}）")
+    bench_df = fetch_benchmark(DATA_START, DATA_END, symbol=benchmark_sym)
+    _log(f"  {benchmark_sym}: {len(bench_df)} 条  {bench_df['date'].min()} ~ {bench_df['date'].max()}")
 
     _step("1.3  写入 Qlib binary")
     t1 = time.time()
-    global_calendar, _ = write_qlib_data(bars_dict, bench_df, QLIB_DATA_DIR)
+    global_calendar, _ = write_qlib_data(bars_dict, bench_df, QLIB_DATA_DIR,
+                                          benchmark_symbol=benchmark_sym)
     _log(f"  全局日历: {len(global_calendar)} 个交易日  "
          f"{global_calendar[0]} ~ {global_calendar[-1]}")
     _log(f"  写入 {len(bars_dict)} 只股票 + CSI300  耗时 {time.time()-t1:.1f}s")
@@ -626,7 +628,7 @@ def _run_monthly_backtest(
             start_time=start_time,
             end_time=end_time,
             account=config.account,
-            benchmark="SH000300",
+            benchmark=getattr(config, "benchmark", "SH000300"),
             exchange_kwargs=EXCHANGE_KWARGS,
         )
     except Exception as exc:
