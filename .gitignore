@@ -96,8 +96,12 @@ runs/*/
 # Qlib data (rebuilt each run)
 .qlib/
 
-# Scripts cache (keep the parquet files)
+# Scripts cache (AkShare downloaded data, rebuilt on each run)
 scripts/__pycache__/
+scripts/.cache/
+
+# Claude scheduled tasks lock file
+.claude/scheduled_tasks.lock
 
 # MLflow experiment tracking (auto-generated, not source code)
 mlruns/
